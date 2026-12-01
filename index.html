@@ -548,6 +548,11 @@ dialog.card-delete-confirm::backdrop{background:#0006}
 .moon-card-title:focus-visible{outline:2px solid var(--gold);outline-offset:4px;border-radius:4px}
 #storyMoonRename{margin-block:12px}
 .moon-card-actions{margin-block-end:16px}
+.moon-card-icons{display:flex;flex-wrap:wrap;gap:6px}
+.moon-card-icons button{display:grid;place-items:center;width:44px;height:44px;padding:0}
+.moon-card-icons button[aria-pressed="true"]{outline:2px solid var(--gold);outline-offset:-3px}
+.moon-card-icons svg{width:21px;height:21px}
+.moon-card-action-label{display:block;min-height:1.4em;margin-block-start:4px;color:var(--ink);font-size:.9rem}
 .story-header-icon{display:grid;place-items:center;flex:none;width:44px;height:44px;padding:0;color:var(--gold);border-radius:10px}
 .story-category-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:10px}
 .story-bulk-category{flex:1 1 100%;min-width:0}
@@ -1256,18 +1261,53 @@ function moonCard(card){
     if(dialog.open&&status.isConnected)status.textContent='HTML 源码读取失败：'+storyStorageError(error)+'。返回月匣后可重新打开。';
   });
 }
+function moonCardActions(card,ready){
+  const actions=[
+    ['moonBox','返回月匣','M19 12H5m6-6-6 6 6 6'],
+    ...(!ready?[['moonBuild','生成 HTML 组件','m12 2 2.5 7.5L22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5Z']]:[]),
+    ['forward','分享给 AI 角色','M8 6V3m8 3V3M6 9H3m18 0h-3M6 16H3m18 0h-3M9 11h.01m6 0h.01M9 16h6M6 6h12v14H6z'],
+    ['moonExportTxt','导出 TXT','M6 3h9l3 3v14H6zM9 9h6m-6 4h6m-6 4h4'],
+    ['moonExportHtml','导出 HTML','m8 6-6 6 6 6m8-12 6 6-6 6m-3-14-2 16'],
+    ['shareOnlineArchive','分享到在线群聊','M2 4h14v10H8l-4 4v-4H2zM19 9h3v10h-2v3l-3-3h-6v-2'],
+    ['shareOnlineDirectArchive','分享到在线私聊','M3 4h18v13H9l-5 4v-4H3zM7 9h10m-10 4h6'],
+    ['moonDelete','删除','M3 6h18M9 6V3h6v3m4 0-1 15H6L5 6m5 4v7m4-7v7']
+  ];
+  return '<div class="moon-card-actions"><div class="moon-card-icons" role="group" aria-label="月匣卡片操作">'+actions.map(([action,label,path])=>
+    '<button type="button"'+(action==='moonDelete'?' class="archive-danger"':'')+' data-story-action="'+action+'" data-story-id="'+esc(card.id)+'" aria-label="'+label+'" aria-pressed="false">'+
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+path+'"/></svg></button>'
+  ).join('')+'</div><span class="moon-card-action-label" role="status"></span></div>';
+}
+function bindMoonCardActions(toolbar){
+  const label=toolbar.querySelector('.moon-card-action-label');
+  let selected;
+  const reset=()=>{
+    selected?.setAttribute('aria-pressed','false');
+    selected=null;
+    label.textContent='';
+  };
+  toolbar.addEventListener('click',event=>{
+    const button=event.target.closest('[data-story-action]');
+    if(!button)return;
+    if(button===selected){reset();return;}
+    event.stopPropagation();
+    reset();
+    selected=button;
+    selected.setAttribute('aria-pressed','true');
+    label.textContent=button.getAttribute('aria-label');
+  });
+  toolbar.addEventListener('focusout',event=>{
+    if(!toolbar.contains(event.relatedTarget))reset();
+  });
+}
 function showMoonCard(card){
   if(storyOrbResult===card.id)storyOrbResult='';
   const ready=card.componentReady!==false;
   storyDialog(card.title,'<form id="storyMoonRename" class="story-panel" data-id="'+esc(card.id)+'" hidden><label>卡片名称<input name="title" maxlength="120" required></label><div class="row"><button type="submit" class="primary">保存名称</button><button type="button" data-moon-rename-cancel>取消</button></div></form>'+
-    '<div class="row moon-card-actions">'+storyButton('moonBox','返回月匣')+
-    (ready?'':storyButton('moonBuild','生成 HTML 组件',card.id))+storyButton('forward','分享给 AI 角色',card.id)+storyButton('moonExportTxt','导出 TXT',card.id)+
-    storyButton('moonExportHtml','导出 HTML',card.id)+storyButton('shareOnlineArchive','分享到在线群聊',card.id)+
-    storyButton('shareOnlineDirectArchive','分享到在线私聊',card.id)+
-    '<button type="button" class="archive-danger" data-story-action="moonDelete" data-story-id="'+esc(card.id)+'">删除</button></div>'+
+    moonCardActions(card,ready)+
     (ready?storyHtmlPreview(card.body,card.title):'<p class="muted">代码已收纳。生成组件后可在这里互动预览。</p>')+
     '<form id="storyMoonCategory" data-id="'+esc(card.id)+'" class="story-category-row">'+storyCategoryInput('卡片分类','category','moonCardCategories',storyCategoryKey(card.category),moonCategories())+'<button>保存分类</button></form>'+
     '<details class="story-panel" '+(ready?'':'open')+'><summary>HTML 代码</summary><textarea rows="12" spellcheck="false" readonly aria-label="HTML 代码">'+esc(card.body)+'</textarea></details>','reader',()=>moonBox(storyCategoryKey(card.category)));
+  bindMoonCardActions($('dialog').querySelector('.moon-card-actions'));
   bindMoonRename();
 }
 function bindMoonRename(){
