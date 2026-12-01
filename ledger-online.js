@@ -730,22 +730,23 @@ const ledgerOnline = (() => {
     refresh().catch(error=>{if(active(serial))status(error.message);});
     later(serial,refresh,2500);
   }
-  async function shareArchive(card,back){
-    if(!localStorage.getItem(sessionKey)||!me){pendingOnlineAction=()=>shareArchive(card,back);return open();}
+  async function shareArchive(card,back,kind='group'){
+    if(!localStorage.getItem(sessionKey)||!me){pendingOnlineAction=()=>shareArchive(card,back,kind);return open();}
+    const label=kind==='dm'?'私聊':'群聊',title='分享到在线'+label;
     const type=card.htmlCard?'moon':'story';
-    const serial=screen('分享到在线群聊','<p class="muted">正在读取在线群聊…</p>'+end,back);
+    const serial=screen(title,'<p class="muted">正在读取在线'+label+'…</p>'+end,back);
     try{
-      const groups=(await request('rooms')).filter(item=>item.kind==='group');
+      const targets=(await request('rooms')).filter(item=>item.kind===kind);
       if(!active(serial))return;
-      if(!groups.length){
-        screen('分享到在线群聊','<p class="muted">你还没有加入在线群聊。</p>',back);
+      if(!targets.length){
+        screen(title,'<p class="muted">还没有可分享的在线'+label+'。</p>',back);
         return;
       }
-      screen('分享到在线群聊','<form id="onlineArchiveShare"><p>'+esc(card.title)+'</p><label>选择群聊<select name="target" required><option value="">请选择</option>'+
-        groups.map(item=>'<option value="'+esc(item.id)+'">'+esc(item.name)+'</option>').join('')+'</select></label><button type="submit" class="primary">发送卡片</button></form>'+end,back);
+      screen(title,'<form id="onlineArchiveShare"><p>'+esc(card.title)+'</p><label>选择'+label+'<select name="target" required><option value="">请选择</option>'+
+        targets.map(item=>'<option value="'+esc(item.id)+'">'+esc(item.name)+'</option>').join('')+'</select></label><button type="submit" class="primary">发送卡片</button></form>'+end,back);
       form('onlineArchiveShare',async(data,requestSerial)=>{
         await request('archive-card',{room:data.target,title:card.title,body:card.body,type,note:card.note||''});
-        if(active(requestSerial)){back();toast('卡片已分享到在线群聊');}
+        if(active(requestSerial)){back();toast('卡片已分享到在线'+label);}
       });
     }catch(error){
       if(active(serial))status(error.status===403?'请先从通讯录进入在线聊天，完成在线身份设置。':error.message);
@@ -852,7 +853,7 @@ const ledgerOnline = (() => {
           if(m.kind==='image'||m.kind==='human-image')content=imageInOnlineMessage(m.id);
           if(m.kind==='red-packet')content='<button type="button" class="forwarded-story-card" data-online-packet="'+esc(m.id)+'" style="display:grid;gap:4px;text-align:start;border:1px solid var(--gold);max-width:100%;overflow-wrap:anywhere"><small>红包 · 虚拟货币</small><strong>'+esc(m.body)+'</strong><span>查看红包 ›</span></button>';
           if(m.kind==='forwarded-chat'){const card=readOnlineMeta(m);content='<button type="button" class="forwarded-story-card online-forward-card" data-online-forward="'+esc(m.id)+'" style="width:min(300px,65vw);max-width:100%;text-align:start"><small>聊天记录 · '+Number(card.count||0)+' 条</small><strong>'+esc(card.title||m.body)+'</strong>'+((card.preview||[]).map(item=>'<span style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(item.speaker+'：'+item.body)+'</span>').join(''))+'<small>点开查看 ›</small></button>';}
-          if(m.kind==='archive-card')content='<button type="button" class="forwarded-story-card" data-online-archive="'+esc(m.id)+'" style="display:grid;text-align:start;max-width:100%;overflow-wrap:anywhere"><small>✦ 群聊分享</small><strong>'+esc(m.body)+'</strong><span>点开阅读 ›</span></button>';
+          if(m.kind==='archive-card')content='<button type="button" class="forwarded-story-card" data-online-archive="'+esc(m.id)+'" style="display:grid;text-align:start;max-width:100%;overflow-wrap:anywhere"><small>✦ '+(current.kind==='group'?'群聊':'私聊')+'分享</small><strong>'+esc(m.body)+'</strong><span>点开阅读 ›</span></button>';
           if(m.kind==='rps'){
             const closed=m.resolved||resolved.has(m.id);
             content+=closed?'<small class="muted">已结束</small>':mine?'<small class="muted">等待另一位真人出拳</small>':

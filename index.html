@@ -14,7 +14,7 @@ function applyLedgerTextScale(value){
 let ledgerTextScale=100;
 try{ledgerTextScale=applyLedgerTextScale(localStorage.getItem(ledgerTextScaleKey));}catch{}
 </script>
-<script src="./ledger-online.js?v=html-card-preview-20261120"></script>
+<script src="./ledger-online.js?v=moon-online-direct-20261201"></script>
 <script src="./native-selection-guard.js?v=20261118"></script>
 <link rel="stylesheet" href="./ledger-suggestions.css?v=select-20261120">
 <script defer src="./ledger-suggestions.js?v=select-20261120"></script>
@@ -1263,6 +1263,7 @@ function showMoonCard(card){
     '<div class="row moon-card-actions">'+storyButton('moonBox','返回月匣')+
     (ready?'':storyButton('moonBuild','生成 HTML 组件',card.id))+storyButton('forward','分享给 AI 角色',card.id)+storyButton('moonExportTxt','导出 TXT',card.id)+
     storyButton('moonExportHtml','导出 HTML',card.id)+storyButton('shareOnlineArchive','分享到在线群聊',card.id)+
+    storyButton('shareOnlineDirectArchive','分享到在线私聊',card.id)+
     '<button type="button" class="archive-danger" data-story-action="moonDelete" data-story-id="'+esc(card.id)+'">删除</button></div>'+
     (ready?storyHtmlPreview(card.body,card.title):'<p class="muted">代码已收纳。生成组件后可在这里互动预览。</p>')+
     '<form id="storyMoonCategory" data-id="'+esc(card.id)+'" class="story-category-row">'+storyCategoryInput('卡片分类','category','moonCardCategories',storyCategoryKey(card.category),moonCategories())+'<button>保存分类</button></form>'+
@@ -1919,6 +1920,9 @@ async function storyAction(d){
       break;
     case 'shareOnlineArchive':
       if(x)await ledgerOnline.shareArchive(x,()=>storyRead(x));
+      break;
+    case 'shareOnlineDirectArchive':
+      if(x?.htmlCard)await ledgerOnline.shareArchive(x,()=>storyRead(x),'dm');
       break;
     case 'moonExportTxt':case 'moonExportHtml':
       if(x?.htmlCard)exportMoonSource(x,d.storyAction==='moonExportHtml'?'html':'txt');

@@ -842,16 +842,16 @@ async function api(req, env, url, ledger, ctx) {
     ctx?.waitUntil(summarizeRoom(env,room.id).catch(error=>console.error('Room memory could not run',error.name)));
     return json({ok:true});
   }
-  if (ledger && room.kind==='group' && req.method==='POST' && path==='archive-card') {
+  if (ledger && req.method==='POST' && path==='archive-card') {
     const title=field(data,'title',120), body=field(data,'body',500000);
     if(!['story','moon'].includes(data.type))throw fail('不支持的分享卡片。');
     const attachment=JSON.stringify({title,body,type:data.type});
-    if(new TextEncoder().encode(attachment).length>500000)throw fail('卡片太大，无法分享到群聊。',413);
+    if(new TextEncoder().encode(attachment).length>500000)throw fail('卡片太大，无法分享到在线会话。',413);
     const sent=await run("INSERT INTO messages (room,sender,body,kind,attachment) SELECT ?,?,?,'archive-card',? WHERE EXISTS (SELECT 1 FROM members WHERE room=? AND uid=?) AND NOT EXISTS (SELECT 1 FROM ledger_dissolved_groups WHERE room=?)",room.id,uid,title,attachment,room.id,uid,room.id);
     if(!sent.meta.changes)throw fail('你已离开此会话。',404);
     return json({ok:true,message:sent.meta.last_row_id});
   }
-  if (ledger && room.kind==='group' && req.method==='GET' && path==='archive-card') {
+  if (ledger && req.method==='GET' && path==='archive-card') {
     const id=Number(url.searchParams.get('id'));
     if(!Number.isSafeInteger(id)||id<1)throw fail('卡片不存在。',404);
     const row=await one("SELECT attachment FROM messages WHERE room=? AND id=? AND kind='archive-card'",room.id,id);
