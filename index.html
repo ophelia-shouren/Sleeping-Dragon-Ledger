@@ -4,6 +4,21 @@
 <link rel="icon" type="image/png" sizes="180x180" href="./apple-touch-icon.png">
 <style>html{font-size:calc(16px * var(--ledger-text-scale, 1));-webkit-text-size-adjust:100%;text-size-adjust:100%}</style>
 <script>
+function usesMobileSplash(userAgent, mobileHint, isNative){
+  return isNative||mobileHint===true||/iPhone|iPod|Android.*Mobile/i.test(userAgent);
+}
+function enableMobileColorScheme(){
+  if(!usesMobileSplash(navigator.userAgent,navigator.userAgentData?.mobile,typeof window.LedgerExport?.save==='function'))return false;
+  if(!document.getElementById('ledgerColorScheme')){
+    const meta=document.createElement('meta');
+    meta.id='ledgerColorScheme';
+    meta.name='color-scheme';
+    meta.content='light dark';
+    document.head.append(meta);
+  }
+  return true;
+}
+enableMobileColorScheme();
 const ledgerTextScaleKey='sleeping-dragon-ledger-text-scale';
 function applyLedgerTextScale(value){
   const number=Number(value);
@@ -8204,13 +8219,10 @@ function showLedgerReleaseNotice(){
   document.body.append(modal);
   modal.showModal();
 }
-function usesMobileSplash(userAgent, mobileHint, isNative){
-  return isNative||mobileHint===true||/iPhone|iPod|Android.*Mobile/i.test(userAgent);
-}
 function openLedgerSplash(){
   const params=new URLSearchParams(location.search);
-  const key='ledger-splash-entered';
-  const mobile=usesMobileSplash(navigator.userAgent,navigator.userAgentData?.mobile,typeof window.LedgerExport?.save==='function');
+  const key='ledger-splash-entered-v2';
+  const mobile=enableMobileColorScheme();
   if(!mobile||page!=='home'||deviceLocked||params.has('skipSplash')||document.querySelector('dialog:modal')){
     showLedgerReleaseNotice();
     return;
@@ -8220,10 +8232,19 @@ function openLedgerSplash(){
   cover.setAttribute('aria-label','眠龙开屏');
   cover.style.cssText='position:fixed;inset:0;margin:0;width:100%;height:100%;max-width:none;max-height:none;padding:0;border:0;border-radius:0;background:#06080f;overflow:hidden';
   frame.title='眠龙勿扰';
-  frame.style.cssText='display:block;width:100%;height:100%;border:0;color-scheme:light dark';
+  frame.style.cssText='display:block;width:100%;height:100%;border:0';
+  const darkScheme=matchMedia('(prefers-color-scheme: dark)');
+  const scheme=()=>darkScheme.matches?'dark':'light';
+  function syncScheme(){
+    const color=scheme();
+    frame.style.colorScheme=color;
+    frame.contentWindow?.postMessage({type:'ledger-splash-scheme',color},location.origin);
+  }
   function finish(){
     clearTimeout(timeout);
     window.removeEventListener('message',receive);
+    darkScheme.removeEventListener?.('change',syncScheme);
+    document.removeEventListener('visibilitychange',syncScheme);
     if(cover.open){
       try{sessionStorage.setItem(key,'1');}catch{}
       cover.close();
@@ -8236,13 +8257,17 @@ function openLedgerSplash(){
     if(event.data?.type==='ledger-splash-ready'){
       clearTimeout(timeout);
       if(document.hidden||deviceLocked||page!=='home'||document.querySelector('dialog:modal')){finish();return;}
+      syncScheme();
       if(!cover.open)cover.showModal();
     }else if(event.data?.type==='ledger-splash-enter'&&cover.open)finish();
   }
   cover.addEventListener('cancel',event=>{event.preventDefault();finish();});
   const timeout=setTimeout(finish,3500);
   window.addEventListener('message',receive);
-  frame.src='./splash.html';
+  darkScheme.addEventListener?.('change',syncScheme);
+  document.addEventListener('visibilitychange',syncScheme);
+  frame.style.colorScheme=scheme();
+  frame.src='./splash.html?v=2&scheme='+scheme();
   cover.append(frame);
   document.body.append(cover);
 }

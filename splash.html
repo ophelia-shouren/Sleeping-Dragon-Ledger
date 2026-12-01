@@ -5,6 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>眠龙勿扰 · 眠龙记账</title>
 <meta name="color-scheme" content="light dark">
+<script>
+  const initialScheme = new URLSearchParams(location.search).get('scheme');
+  if (parent !== window && (initialScheme === 'light' || initialScheme === 'dark')) {
+    document.documentElement.dataset.scheme = initialScheme;
+  }
+</script>
 <style>
   :root { color-scheme: light dark; }
   * { box-sizing: border-box; }
@@ -35,19 +41,17 @@
   .enter { display: inline-grid; place-items: center; min-height: 44px; margin-top: 23px; padding: 0 25px; border: 1px solid #dabe8470; border-radius: 99px; color: #ebd9b4; font-size: 12px; letter-spacing: .24em; text-decoration: none; background: #dabe840d; }
   .enter:hover, .enter:focus-visible { background: #dabe8424; box-shadow: 0 0 24px #dabe8438; }
   .stage.leaving { opacity: 0; transform: scale(1.03); filter: blur(5px); transition: opacity .35s, transform .35s, filter .35s; animation: none; }
-  @media (prefers-color-scheme: light) {
-    body { background: radial-gradient(circle at 50% 42%, #fffaf0 0%, #eee4d4 60%, #d9c9b1 100%); color: #534235; }
-    .frame { border-color: #87623650; }
-    .frame::after { border-color: #87623630; }
-    .epigraph { color: #765021; }
-    .wheel, .reverse, .crest { filter: brightness(.63) saturate(1.25); }
-    .glow { background: radial-gradient(circle, #bf8d3a38, #e8bf6c29 43%, transparent 72%); }
-    h1 { color: #51341e; }
-    .divider { background: linear-gradient(90deg, transparent, #996c38a6, transparent); }
-    .subtitle { color: #685243; }
-    .enter { color: #624323; border-color: #8e622b8c; background: #fffcf499; }
-    .enter:hover, .enter:focus-visible { background: #fffaf1; box-shadow: 0 0 24px #aa77343a; }
-  }
+  html[data-scheme="light"] body { background: radial-gradient(circle at 50% 42%, #fffaf0 0%, #eee4d4 60%, #d9c9b1 100%); color: #534235; }
+  html[data-scheme="light"] .frame { border-color: #87623650; }
+  html[data-scheme="light"] .frame::after { border-color: #87623630; }
+  html[data-scheme="light"] .epigraph { color: #765021; }
+  html[data-scheme="light"] .wheel, html[data-scheme="light"] .reverse, html[data-scheme="light"] .crest { filter: brightness(.63) saturate(1.25); }
+  html[data-scheme="light"] .glow { background: radial-gradient(circle, #bf8d3a38, #e8bf6c29 43%, transparent 72%); }
+  html[data-scheme="light"] h1 { color: #51341e; }
+  html[data-scheme="light"] .divider { background: linear-gradient(90deg, transparent, #996c38a6, transparent); }
+  html[data-scheme="light"] .subtitle { color: #685243; }
+  html[data-scheme="light"] .enter { color: #624323; border-color: #8e622b8c; background: #fffcf499; }
+  html[data-scheme="light"] .enter:hover, html[data-scheme="light"] .enter:focus-visible { background: #fffaf1; box-shadow: 0 0 24px #aa77343a; }
   @media (prefers-reduced-motion: reduce) { .stage, .wheel, .reverse, .glow { animation: none; } .stage.leaving { transition: none; } }
 </style>
 </head>
@@ -121,6 +125,7 @@
 <script>
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const lightScheme = matchMedia('(prefers-color-scheme: light)');
+  const isLight = () => (document.documentElement.dataset.scheme || (lightScheme.matches ? 'light' : 'dark')) === 'light';
   const canvas = document.querySelector('#stars');
   const ctx = canvas.getContext('2d');
   const stars = Array.from({length: 85}, () => ({
@@ -131,7 +136,7 @@
   let width, height, frame;
   function draw(time) {
     ctx.clearRect(0, 0, width, height);
-    const light = lightScheme.matches;
+    const light = isLight();
     for (const star of stars) {
       const opacity = star.alpha * (.65 + .35 * Math.sin(time * .004 + star.phase));
       ctx.beginPath();
@@ -159,15 +164,27 @@
     if (reducedMotion.matches || document.hidden) draw(0);
     else frame = requestAnimationFrame(animate);
   }
+  function syncStandaloneScheme() {
+    document.documentElement.dataset.scheme = lightScheme.matches ? 'light' : 'dark';
+    if (ctx && width !== undefined) updateMotion();
+  }
+  if (parent === window || !document.documentElement.dataset.scheme) syncStandaloneScheme();
+  if (parent === window) lightScheme.addEventListener?.('change', syncStandaloneScheme);
   if (ctx) {
     resize();
     updateMotion();
     addEventListener('resize', resize);
     document.addEventListener('visibilitychange', updateMotion);
     reducedMotion.addEventListener?.('change', updateMotion);
-    lightScheme.addEventListener?.('change', updateMotion);
   }
   if (parent !== window) {
+    addEventListener('message', event => {
+      if (event.source !== parent || event.origin !== location.origin || event.data?.type !== 'ledger-splash-scheme') return;
+      const color = event.data.color;
+      if (color !== 'light' && color !== 'dark') return;
+      document.documentElement.dataset.scheme = color;
+      if (ctx) updateMotion();
+    });
     const notify = type => parent.postMessage({type}, location.origin);
     const enter = document.querySelector('.enter');
     enter.addEventListener('click', event => {
