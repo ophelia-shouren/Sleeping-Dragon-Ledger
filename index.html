@@ -547,6 +547,7 @@ dialog.card-delete-confirm::backdrop{background:#0006}
 .moon-card-title{cursor:context-menu;user-select:none;-webkit-touch-callout:none}
 .moon-card-title:focus-visible{outline:2px solid var(--gold);outline-offset:4px;border-radius:4px}
 #storyMoonRename{margin-block:12px}
+.moon-card-actions{margin-block-end:16px}
 .story-header-icon{display:grid;place-items:center;flex:none;width:44px;height:44px;padding:0;color:var(--gold);border-radius:10px}
 .story-category-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:10px}
 .story-bulk-category{flex:1 1 100%;min-width:0}
@@ -1259,7 +1260,7 @@ function showMoonCard(card){
   if(storyOrbResult===card.id)storyOrbResult='';
   const ready=card.componentReady!==false;
   storyDialog(card.title,'<form id="storyMoonRename" class="story-panel" data-id="'+esc(card.id)+'" hidden><label>卡片名称<input name="title" maxlength="120" required></label><div class="row"><button type="submit" class="primary">保存名称</button><button type="button" data-moon-rename-cancel>取消</button></div></form>'+
-    '<div class="row">'+storyButton('moonBox','返回月匣')+
+    '<div class="row moon-card-actions">'+storyButton('moonBox','返回月匣')+
     (ready?'':storyButton('moonBuild','生成 HTML 组件',card.id))+storyButton('forward','分享给 AI 角色',card.id)+storyButton('moonExportTxt','导出 TXT',card.id)+
     storyButton('moonExportHtml','导出 HTML',card.id)+storyButton('shareOnlineArchive','分享到在线群聊',card.id)+
     '<button type="button" class="archive-danger" data-story-action="moonDelete" data-story-id="'+esc(card.id)+'">删除</button></div>'+
