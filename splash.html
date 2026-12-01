@@ -6,10 +6,19 @@
 <title>眠龙勿扰 · 眠龙记账</title>
 <meta name="color-scheme" content="light dark">
 <script>
+  const preferenceKey = 'ledger-mobile-splash-theme';
+  let preference = 'system';
+  try {
+    const saved = localStorage.getItem(preferenceKey);
+    if (saved === 'light' || saved === 'dark') preference = saved;
+  } catch {}
   const initialScheme = new URLSearchParams(location.search).get('scheme');
-  if (parent !== window && (initialScheme === 'light' || initialScheme === 'dark')) {
-    document.documentElement.dataset.scheme = initialScheme;
+  let systemScheme = parent !== window && (initialScheme === 'light' || initialScheme === 'dark')
+    ? initialScheme : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  function applyScheme() {
+    document.documentElement.dataset.scheme = preference === 'system' ? systemScheme : preference;
   }
+  applyScheme();
 </script>
 <style>
   :root { color-scheme: light dark; }
@@ -40,6 +49,10 @@
   .subtitle { margin: 0; color: #d6cec0; font-size: 11px; line-height: 1.8; letter-spacing: .18em; }
   .enter { display: inline-grid; place-items: center; min-height: 44px; margin-top: 23px; padding: 0 25px; border: 1px solid #dabe8470; border-radius: 99px; color: #ebd9b4; font-size: 12px; letter-spacing: .24em; text-decoration: none; background: #dabe840d; }
   .enter:hover, .enter:focus-visible { background: #dabe8424; box-shadow: 0 0 24px #dabe8438; }
+  .theme-choice { display: flex; justify-content: center; align-items: center; gap: 8px; margin-top: 12px; font-size: 11px; color: inherit; }
+  .theme-choice select { min-height: 36px; max-width: 112px; padding: 3px 6px; border: 1px solid currentColor; border-radius: 6px; color: inherit; background: transparent; font: inherit; }
+  html[data-scheme="dark"] { color-scheme: dark; }
+  html[data-scheme="light"] { color-scheme: light; }
   .stage.leaving { opacity: 0; transform: scale(1.03); filter: blur(5px); transition: opacity .35s, transform .35s, filter .35s; animation: none; }
   html[data-scheme="light"] body { background: radial-gradient(circle at 50% 42%, #fffaf0 0%, #eee4d4 60%, #d9c9b1 100%); color: #534235; }
   html[data-scheme="light"] .frame { border-color: #87623650; }
@@ -121,6 +134,13 @@
   <div class="divider" aria-hidden="true"></div>
   <p class="subtitle">龙正安眠，今日的账目与来信都在这里。</p>
   <a class="enter" href="./index.html?skipSplash=1" target="_top">翻开账簿</a>
+  <label class="theme-choice">开屏主题
+    <select id="splashTheme">
+      <option value="system">跟随系统</option>
+      <option value="light">浅色</option>
+      <option value="dark">深色</option>
+    </select>
+  </label>
 </main>
 <script>
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -165,10 +185,10 @@
     else frame = requestAnimationFrame(animate);
   }
   function syncStandaloneScheme() {
-    document.documentElement.dataset.scheme = lightScheme.matches ? 'light' : 'dark';
+    systemScheme = lightScheme.matches ? 'light' : 'dark';
+    applyScheme();
     if (ctx && width !== undefined) updateMotion();
   }
-  if (parent === window || !document.documentElement.dataset.scheme) syncStandaloneScheme();
   if (parent === window) lightScheme.addEventListener?.('change', syncStandaloneScheme);
   if (ctx) {
     resize();
@@ -177,12 +197,21 @@
     document.addEventListener('visibilitychange', updateMotion);
     reducedMotion.addEventListener?.('change', updateMotion);
   }
+  const themeSelect = document.querySelector('#splashTheme');
+  themeSelect.value = preference;
+  themeSelect.addEventListener('change', () => {
+    preference = themeSelect.value;
+    try { localStorage.setItem(preferenceKey, preference); } catch {}
+    applyScheme();
+    if (ctx) updateMotion();
+  });
   if (parent !== window) {
     addEventListener('message', event => {
       if (event.source !== parent || event.origin !== location.origin || event.data?.type !== 'ledger-splash-scheme') return;
       const color = event.data.color;
       if (color !== 'light' && color !== 'dark') return;
-      document.documentElement.dataset.scheme = color;
+      systemScheme = color;
+      applyScheme();
       if (ctx) updateMotion();
     });
     const notify = type => parent.postMessage({type}, location.origin);
