@@ -8204,7 +8204,49 @@ function showLedgerReleaseNotice(){
   document.body.append(modal);
   modal.showModal();
 }
-document.addEventListener('DOMContentLoaded',showLedgerReleaseNotice,{once:true});
+function usesMobileSplash(userAgent, mobileHint, isNative){
+  return isNative||mobileHint===true||/iPhone|iPod|Android.*Mobile/i.test(userAgent);
+}
+function openLedgerSplash(){
+  const params=new URLSearchParams(location.search);
+  const key='ledger-splash-entered';
+  const mobile=usesMobileSplash(navigator.userAgent,navigator.userAgentData?.mobile,typeof window.LedgerExport?.save==='function');
+  if(!mobile||page!=='home'||deviceLocked||params.has('skipSplash')||document.querySelector('dialog:modal')){
+    showLedgerReleaseNotice();
+    return;
+  }
+  try{if(sessionStorage.getItem(key)){showLedgerReleaseNotice();return;}}catch{}
+  const cover=document.createElement('dialog'),frame=document.createElement('iframe');
+  cover.setAttribute('aria-label','眠龙开屏');
+  cover.style.cssText='position:fixed;inset:0;margin:0;width:100%;height:100%;max-width:none;max-height:none;padding:0;border:0;border-radius:0;background:#06080f;overflow:hidden';
+  frame.title='眠龙勿扰';
+  frame.style.cssText='display:block;width:100%;height:100%;border:0;color-scheme:light dark';
+  function finish(){
+    clearTimeout(timeout);
+    window.removeEventListener('message',receive);
+    if(cover.open){
+      try{sessionStorage.setItem(key,'1');}catch{}
+      cover.close();
+    }
+    cover.remove();
+    showLedgerReleaseNotice();
+  }
+  function receive(event){
+    if(event.source!==frame.contentWindow||event.origin!==location.origin)return;
+    if(event.data?.type==='ledger-splash-ready'){
+      clearTimeout(timeout);
+      if(document.hidden||deviceLocked||page!=='home'||document.querySelector('dialog:modal')){finish();return;}
+      if(!cover.open)cover.showModal();
+    }else if(event.data?.type==='ledger-splash-enter'&&cover.open)finish();
+  }
+  cover.addEventListener('cancel',event=>{event.preventDefault();finish();});
+  const timeout=setTimeout(finish,3500);
+  window.addEventListener('message',receive);
+  frame.src='./splash.html';
+  cover.append(frame);
+  document.body.append(cover);
+}
+document.addEventListener('DOMContentLoaded',openLedgerSplash,{once:true});
 document.addEventListener('visibilitychange',showLedgerReleaseNotice);
 document.addEventListener('close',event=>{
   if(event.target instanceof HTMLDialogElement)setTimeout(showLedgerReleaseNotice,0);
