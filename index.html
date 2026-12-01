@@ -1228,7 +1228,34 @@ function moonBox(category=null){
     storyButton('moonOpen','打开',card.id)+'</div>').join('');
   storyDialog(category||'未分类','<div class="story-books">'+(rows||'<p class="muted">此分类还没有卡片。</p>')+'</div>','reader',moonBox);
 }
+async function readMoonCardBody(card){
+  if(card.body)return card;
+  const db=await storyDraftDB();
+  const stored=await new Promise((resolve,reject)=>{
+    const request=db.transaction('drafts','readonly').objectStore('drafts').get(card.id);
+    request.onsuccess=()=>resolve(request.result);
+    request.onerror=()=>reject(request.error);
+  });
+  const current=state.stories.find(item=>item.id===card.id&&item.htmlCard);
+  if(!current)return null;
+  const next=current.body?current:stored?.body?{...current,body:stored.body}:current;
+  if(next!==current)state={...state,stories:state.stories.map(item=>item===current?next:item)};
+  return next;
+}
 function moonCard(card){
+  if(card.body){showMoonCard(card);return;}
+  const back=()=>moonBox(storyCategoryKey(card.category));
+  storyDialog(card.title,'<p id="moonBodyStatus" role="status">正在读取 HTML 源码…</p>','reader',back);
+  const status=$('moonBodyStatus'),dialog=$('dialog');
+  readMoonCardBody(card).then(current=>{
+    if(!dialog.open||!status.isConnected)return;
+    if(current?.body)showMoonCard(current);
+    else status.textContent='这张卡片没有可读取的 HTML 源码。';
+  }).catch(error=>{
+    if(dialog.open&&status.isConnected)status.textContent='HTML 源码读取失败：'+storyStorageError(error)+'。返回月匣后可重新打开。';
+  });
+}
+function showMoonCard(card){
   if(storyOrbResult===card.id)storyOrbResult='';
   const ready=card.componentReady!==false;
   storyDialog(card.title,'<form id="storyMoonRename" class="story-panel" data-id="'+esc(card.id)+'" hidden><label>卡片名称<input name="title" maxlength="120" required></label><div class="row"><button type="submit" class="primary">保存名称</button><button type="button" data-moon-rename-cancel>取消</button></div></form>'+
@@ -1810,7 +1837,11 @@ function storyEdit(x){
   body.oninput();
 }
 async function storyAction(d){
-  const x=state.stories.find(y=>y.id===d.storyId);
+  let x=state.stories.find(y=>y.id===d.storyId);
+  if(x?.htmlCard&&!x.body&&['moonBuild','moonExportTxt','moonExportHtml','forward','shareOnlineArchive'].includes(d.storyAction)){
+    x=await readMoonCardBody(x);
+    if(!x?.body)throw Error('这张卡片没有可读取的 HTML 源码。');
+  }
   switch(d.storyAction){
     case 'exportFailedDraft':{const failed=storyFailures.get(false);if(failed?.preview)exportStoryDraft('日隙拾光-未完成文章',failed.preview);break;}
     case 'retryGeneration':await retryStoryGeneration(d.storyId==='true');break;
@@ -1902,7 +1933,11 @@ async function storyAction(d){
 }
 async function submitStoryForm(form,submitter){
   const data=new FormData(form),value=k=>String(data.get(k)||'').trim();
-  const x=state.stories.find(y=>y.id===form.dataset.id);
+  let x=state.stories.find(y=>y.id===form.dataset.id);
+  if(x?.htmlCard&&!x.body&&['storyForward','storyConfirm'].includes(form.id)){
+    x=await readMoonCardBody(x);
+    if(!x?.body)throw Error('这张卡片没有可读取的 HTML 源码。');
+  }
   switch(form.id){
     case 'storyMoonRename':{
       if(!x?.htmlCard)return;
