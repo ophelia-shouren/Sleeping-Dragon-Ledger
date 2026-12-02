@@ -886,7 +886,7 @@ html #dialog.reader-polished:not(.reader-immersive) .story-header{background:var
 :is(body[data-native-selection="off"] #view,#dialog .group-room,#dialog #ledgerOnline) [contenteditable]:not([contenteditable="false"]) *{
   -webkit-user-select:text!important;user-select:text!important;-webkit-touch-callout:default!important;
 }
-</style><link rel="stylesheet" href="./mist-theme.css"><link rel="stylesheet" href="./dawn-frost.css?v=chat-colors"><link rel="stylesheet" href="./obsidian-duet.css?v=5"><link rel="stylesheet" href="./rose-graphite.css?v=4"><link rel="stylesheet" href="./baker-street.css?v=3"><link rel="stylesheet" href="./astral-grimoire.css?v=3"></head>
+</style><link rel="stylesheet" href="./mist-theme.css"><link rel="stylesheet" href="./dawn-frost.css?v=chat-colors"><link rel="stylesheet" href="./obsidian-duet.css?v=5"><link rel="stylesheet" href="./rose-graphite.css?v=4"><link rel="stylesheet" href="./baker-street.css?v=3"><link rel="stylesheet" href="./astral-grimoire.css?v=4"></head>
 <body><aside><div class="brand"><button type="button" id="siteMenuToggle" data-action="siteMenu" aria-label="主菜单" aria-controls="siteMenu" aria-expanded="false"><span aria-hidden="true">♜</span></button><div>眠龙勿扰<small>LET SLEEPING DRAGONS LIE</small></div></div><div id="siteMenu" hidden><div class="navtitle">私人金库</div><nav><button data-page="home">◈　金库总览</button><button data-page="ledger">▤　收支明细</button><button data-page="report">◷　周期结算</button></nav><div class="navtitle">魔法通信</div><nav><button data-page="chat">✧　魔法通信</button><button data-page="cards">♧　人设与世界书</button><button data-page="api">⚙　API 连接</button><button data-page="backup">⬡　存档管理</button></nav><footer><i></i> 本机存档 <small id="ledgerLocale">HOGWARTS · PRIVATE LEDGER</small></footer><header class="site-menu-info"><span><span id="ledgerLocation">霍格沃茨</span> <b> / </b> 私人账本</span><div class="header-actions"><span id="date"></span><button type="button" data-action="support">询问客服</button></div></header></div><nav class="desktop-menu-rail" aria-label="主导航快捷入口"><button type="button" data-page="home" aria-label="金库总览" title="金库总览"><span aria-hidden="true">◈</span></button><button type="button" data-page="ledger" aria-label="收支明细" title="收支明细"><span aria-hidden="true">▤</span></button><button type="button" data-page="report" aria-label="周期结算" title="周期结算"><span aria-hidden="true">◷</span></button><button type="button" data-page="chat" aria-label="魔法通信" title="魔法通信"><span aria-hidden="true">✧</span></button><button type="button" data-page="cards" aria-label="人设与世界书" title="人设与世界书"><span aria-hidden="true">♧</span></button><button type="button" data-page="api" aria-label="API 连接" title="API 连接"><span aria-hidden="true">⚙</span></button><button type="button" data-page="backup" aria-label="存档管理" title="存档管理"><span aria-hidden="true">⬡</span></button></nav></aside>
 <time id="ledgerPageTime" hidden aria-label="当前时间"></time><main><div id="view"></div></main><input type="file" id="chatImage" accept="image/png,image/jpeg,image/webp,image/gif" hidden><div id="homeOrb" class="home-orb" hidden><button type="button" class="home-orb-owl" data-action="homeOrb" aria-label="主页快捷菜单"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><path fill="currentColor" fill-rule="evenodd" d="M20 3C12 3 7 8 7 15c0 2 .5 4 1.5 5.5C5.5 24 5 29 7 32c1.2 1.6 3 1.7 4.6.4 1.2 2 3 3.4 5.1 4l-.8 1.1h-3a1 1 0 0 1 0-2h.5l1-1.2L19 35v2.5a1 1 0 0 0 2 0V35l4.6-.7 1 1.2h.5a1 1 0 0 1 0 2h-3l-.8-1.1c2.1-.6 3.9-2 5.1-4 1.6 1.3 3.4 1.2 4.6-.4 2-3 1.5-8-1.5-11.5A11 11 0 0 0 33 15c0-7-5-12-13-12Zm-5.5 9.5a1.7 1.7 0 1 0 0 3.4 1.7 1.7 0 0 0 0-3.4Zm11 0a1.7 1.7 0 1 0 0 3.4 1.7 1.7 0 0 0 0-3.4ZM20 16l-2 1.8 2 2.4 2-2.4Z"/></svg></button><span id="storyOrbStatus" class="story-orb-status" hidden><strong id="storyOrbLabel"></strong><small id="storyOrbCount" hidden></small></span><button type="button" id="storyOrbJump" data-action="storyOrbJump" hidden>→</button><div id="teaOrbJobs" hidden></div></div><div id="toast" role="status"></div><div id="minchoProgress" hidden><div id="minchoProgressLabel">正在下载明朝字体</div><progress id="minchoProgressBar" max="100" value="0" aria-labelledby="minchoProgressLabel"></progress><output id="minchoPercent">0%</output></div><dialog id="orbQuickDialog"></dialog><dialog id="teaTools" aria-labelledby="teaToolsTitle"></dialog><dialog id="dialog"></dialog><dialog id="modelError"></dialog><dialog id="deviceLock"></dialog><dialog id="calculator" aria-labelledby="calculatorTitle"></dialog>
 <script>
@@ -7122,19 +7122,53 @@ function home(){
     '<section class="panel quick"><div class="eyebrow">MAGICAL CORRESPONDENCE</div><h2>魔法通信</h2><p class="muted">把今日、本周或本月账目整理成信，发给你设定的角色。</p><button data-page="chat">进入魔法通信 →</button></section>';
 }
 const astralNavEntries=[
-  ['vault','金库','M12 2 22 12 12 22 2 12Z M12 7l5 5-5 5-5-5Z'],
-  ['ledger','收支','M5 4h14v16H5Z M8 8h8 M8 12h8 M8 16h5'],
-  ['report','结算','M12 3a9 9 0 1 0 9 9h-9Z M15 3v6h6a8 8 0 0 0-6-6Z'],
-  ['chat','秘信','M3 6h18v12H3Z M3 7l9 7 9-7'],
-  ['cards','人设','M12 2l3 7 7 3-7 3-3 7-3-7-7-3 7-3Z M12 10v4 M10 12h4'],
-  ['api','连接','m10 13 4-4 M8 15l-1 1a3 3 0 1 1-4-4l4-4a3 3 0 0 1 4 0 M16 9l1-1a3 3 0 1 1 4 4l-4 4a3 3 0 0 1-4 0'],
-  ['backup','存档','M3 5h18v4H3Z M5 9v11h14V9 M10 13h4']
+  [
+    "vault",
+    "金库",
+    "<path d=\"M4 17C2 13 4 7 10 5C14 3.5 18 5 20 8L22 6L20 10L22 11L18 12\"/><path d=\"M6 10C3 10 2 13 3 16C5 14 7 15 8 17\"/><path d=\"M4 17C7 20 14 21 19 18\"/>"
+  ],
+  [
+    "ledger",
+    "收支",
+    "<path d=\"M19 4C14 5 9 10 6 17L4 20L7 18C14 15 19 10 20 5Z\"/><path d=\"M9 14L14 9\"/>"
+  ],
+  [
+    "report",
+    "结算",
+    "<path d=\"M15 4A8 8 0 1 0 20 16A6.5 6.5 0 0 1 15 4Z\"/>"
+  ],
+  [
+    "chat",
+    "秘信",
+    "<path d=\"M7 6L5 3L9 5Q12 4 15 5L19 3L17 6\"/><circle cx=\"9.5\" cy=\"9.5\" r=\"2\"/><circle cx=\"14.5\" cy=\"9.5\" r=\"2\"/><path d=\"M7 11C6 15 8 19 12 21C16 19 18 15 17 11\"/>"
+  ],
+  [
+    "cards",
+    "人设",
+    "<path d=\"M12 2L14.5 9.5L22 12L14.5 14.5L12 22L9.5 14.5L2 12L9.5 9.5Z\"/>"
+  ],
+  [
+    "api",
+    "连接",
+    "<circle cx=\"12\" cy=\"12\" r=\"9\"/><polygon points=\"12,3 19.8,16.5 4.2,16.5\"/><polygon points=\"12,21 19.8,7.5 4.2,7.5\"/>"
+  ],
+  [
+    "backup",
+    "存档",
+    "<circle cx=\"12\" cy=\"12\" r=\"8\"/><circle cx=\"12\" cy=\"12\" r=\"2.5\"/><path d=\"M12 4V2M12 22V20M4 12H2M22 12H20\"/>"
+  ]
 ];
 const astralDesktopBack='<button type="button" class="astral-back" data-page="home">‹ <span>返回桌面</span></button>';
 function astralDesktop(){
-  return '<section class="astral-desktop"><header><div class="astral-crest" aria-hidden="true"></div><h1>眠龙勿扰</h1></header>'+
-    '<nav class="astral-launcher" aria-label="眠龙桌面">'+astralNavEntries.map(([id,label,path])=>
-      '<button type="button" data-page="'+id+'"><span class="astral-tile" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="'+path+'"/></svg></span><span>'+label+'</span></button>').join('')+'</nav></section>';
+  const sums=total(state.bills);
+  const balance=state.opening+sums.income-sums.expense;
+  return '<section class="astral-desktop"><header class="astral-desktop-clock"><h1>眠龙勿扰</h1>'+homeClockMarkup()+'</header>'+
+    '<button type="button" class="astral-astrolabe" data-story-action="moon"><span class="astral-seal" aria-hidden="true">'+"<svg class=\"astral-wheel\" aria-hidden=\"true\" viewBox=\"0 0 100 100\" fill=\"none\"><circle cx=\"50\" cy=\"50\" r=\"46\" stroke=\"currentColor\" stroke-width=\"0.6\" stroke-dasharray=\"2 3\" opacity=\"0.7\"/><polygon points=\"50,6 62,38 94,50 62,62 50,94 38,62 6,50 38,38\" stroke=\"currentColor\" stroke-width=\"0.5\" opacity=\"0.55\"/></svg>"+
+    '<span class="astral-seal-crest"></span></span><span class="astral-oracle"><strong>月下工坊</strong><small>生成或收纳 HTML 卡片</small></span></button>'+
+    '<nav class="astral-launcher" aria-label="眠龙桌面">'+astralNavEntries.map(([id,label,icon])=>
+      '<button type="button" data-page="'+id+'"><span class="astral-tile" aria-hidden="true"><svg viewBox="0 0 24 24">'+icon+'</svg></span><span>'+label+'</span></button>').join('')+'</nav>'+
+    '<div class="astral-widgets"><button type="button" data-page="vault"><small>当前结余</small><strong>'+money(balance)+'</strong></button>'+
+    '<button type="button" data-action="new"><small>快捷记账</small><strong>＋ 记一笔</strong></button></div></section>';
 }
 function astralNavigate(change){
   if(matchMedia('(prefers-reduced-motion: reduce)').matches){change();return;}
@@ -7357,7 +7391,7 @@ function render(){
   releaseUnusedAvatarUrls();
   $('view').innerHTML=(storageError?'<div class="notice">'+esc(storageError)+'</div>':'')+
     (astral&&page!=='home'&&!fullChat?astralDesktopBack:'')+
-    (page==='home'||page==='vault'?homeClockMarkup():'')+screens[page]();
+    ((page==='home'&&!astral)||page==='vault'?homeClockMarkup():'')+screens[page]();
   updateHomeClock();updatePageTime();
   if(page==='backup'&&typeof updateArchiveVersion==='function')updateArchiveVersion();
   if($('messages')) $('messages').scrollTop=$('messages').scrollHeight;
