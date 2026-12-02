@@ -387,8 +387,9 @@ const ledgerOnline = (() => {
   function showLogin(message='',username=localStorage.getItem(accountNameKey)||''){
     localStorage.setItem(accountVisitedKey,'1');
     accountShell('在线聊天 · 登录','<h3>重返你的会话</h3><p class="muted">登录后可在不同浏览器继续原有群聊与聊天记录。</p>'+(message?'<p role="status">'+esc(message)+'</p>':'')+
-      '<form id="onlineAccountLogin"><label>账号名<input name="username" value="'+esc(username)+'" pattern="[A-Za-z0-9]{1,32}" maxlength="32" autocomplete="username" required placeholder="英文字母或数字"></label><label>密码<input name="password" type="password" minlength="8" maxlength="128" autocomplete="current-password" required></label><button type="submit" class="primary">登录并记住此浏览器</button></form><button type="button" id="onlineToRegister" class="online-account-link">注册账号</button>');
+      '<form id="onlineAccountLogin"><label>账号名<input name="username" value="'+esc(username)+'" pattern="[A-Za-z0-9]{1,32}" maxlength="32" autocomplete="username" required placeholder="英文字母或数字"></label><label>密码<input name="password" type="password" minlength="8" maxlength="128" autocomplete="current-password" required></label><button type="submit" class="primary">登录并记住此浏览器</button></form><button type="button" id="onlineToRegister" class="online-account-link">注册账号</button><button type="button" id="onlineForgotPassword" class="online-account-link">忘记密码</button>');
     el('onlineToRegister').onclick=()=>showRegister(false);
+    el('onlineForgotPassword').onclick=()=>showAccountEmailForm(false,'',el('onlineAccountLogin').elements.namedItem('username').value);
     form('onlineAccountLogin',async(data,serial)=>{
       const result=await request('auth/login',{username:data.username,password:data.password});
       if(!active(serial))return;
@@ -501,6 +502,48 @@ const ledgerOnline = (() => {
       finally{later(serial,refresh,delay);}
     },typeof delay==='function'?delay():delay);
   }
+  async function showEmailBinding(){
+    const serial=screen('绑定 QQ 邮箱','<p class="muted">正在读取邮箱绑定状态…</p>'+end,showOwnAccount);
+    try{
+      const {email}=await request('auth/email');if(!active(serial))return;
+      showAccountEmailForm(true,email);
+    }catch(error){if(active(serial))status(error.status===404?'邮箱验证服务尚未部署。':error.message);}
+  }
+  function showAccountEmailForm(binding,email='',username=localStorage.getItem(accountNameKey)||'',returnTo=()=>showLogin('',username)){
+    const label=binding?'绑定 QQ 邮箱':'重置密码';
+    const back=binding?showOwnAccount:returnTo;
+    const passwordInput='<label>当前密码<input name="password" type="password" minlength="8" maxlength="128" autocomplete="current-password" required></label>';
+    const newPasswordInputs='<label>新密码<input name="newPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" required></label><label>确认新密码<input name="confirmPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" required></label>';
+    const serial=screen(label,'<section class="group-settings-card group-settings-block online-account-card">'+
+      (binding&&email?'<p>当前绑定 <strong>'+esc(email)+'</strong></p>':'')+
+      '<form id="onlineEmailForm">'+
+      (binding?'':'<label>账号名<input name="username" value="'+esc(username)+'" maxlength="32" pattern="[A-Za-z0-9]{1,32}" autocomplete="username" required></label>')+
+      '<label>QQ 邮箱<input name="email" type="email" value="'+esc(email)+'" maxlength="71" placeholder="你的账号@qq.com" required></label>'+
+      (binding?passwordInput:'')+
+      '<button type="button" id="onlineEmailSend">发送验证码</button><label>邮箱验证码<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required></label>'+
+      (binding?'':newPasswordInputs)+
+      '<button type="submit" class="primary">'+(binding?'确认绑定':'重置密码')+'</button></form></section>'+end,back);
+    const endpoint='auth/email/'+(binding?'bind':'reset')+'/';
+    const node=el('onlineEmailForm'),send=el('onlineEmailSend');
+    send.onclick=async()=>{
+      const required=binding?['email','password']:['username','email'];
+      if(required.some(name=>!node.elements.namedItem(name).reportValidity()))return;
+      const values=Object.fromEntries(new FormData(node));
+      send.disabled=true;
+      try{
+        const result=await request(endpoint+'send',Object.fromEntries(required.map(name=>[name,values[name]])));
+        if(active(serial))status(result.message);
+      }catch(error){
+        if(active(serial))status(error.status===404?'邮箱验证服务尚未部署。':error.message);
+      }finally{send.disabled=false;}
+    };
+    form('onlineEmailForm',async(data,formSerial)=>{
+      await request(endpoint+'confirm',data);
+      if(!active(formSerial))return;
+      if(binding){showOwnAccount();status('QQ 邮箱已绑定。');return;}
+      localStorage.removeItem(sessionKey);resetAccountView();showLogin('密码已重置，请使用新密码登录。',data.username);
+    });
+  }
   function showOwnAccount(){
     const token=localStorage.getItem(sessionKey);
     if(!token||!me||onlineIdentity!==token)return open();
@@ -510,7 +553,9 @@ const ledgerOnline = (() => {
       '<p>账号名 <strong>'+esc(username)+'</strong></p>'+
       (canReveal?'<p>密码 <span id="onlineOwnPassword" style="overflow-wrap:anywhere;white-space:pre-wrap">••••••••</span></p><button type="button" id="onlineRevealPassword" aria-pressed="false">显示密码</button>':
         '<p class="muted">当前页面没有可显示的密码。使用密码重新登录后，可在本次打开的页面中查看。</p>')+
-      '</section>'+end,rooms);
+      '<div class="row"><button type="button" id="onlineEmailBinding">绑定 QQ 邮箱</button><button type="button" id="onlineResetPassword">重置密码</button></div></section>'+end,rooms);
+    el('onlineEmailBinding').onclick=showEmailBinding;
+    el('onlineResetPassword').onclick=()=>showAccountEmailForm(false,'',username,showOwnAccount);
     if(!canReveal)return;
     const button=el('onlineRevealPassword'),password=el('onlineOwnPassword');
     const hide=()=>{
