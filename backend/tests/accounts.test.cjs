@@ -1,7 +1,7 @@
 const fs=require('fs'),vm=require('vm'),assert=require('node:assert/strict'),{DatabaseSync}=require('node:sqlite'),{webcrypto}=require('crypto');
 const sqlite=new DatabaseSync(':memory:');sqlite.exec('PRAGMA foreign_keys=ON');sqlite.exec(fs.readdirSync(require('path').join(__dirname,'../migrations')).filter(n=>n.endsWith('.sql')).sort().map(n=>fs.readFileSync(require('path').join(__dirname,'../migrations',n),'utf8')).join('\n'));
 function stmt(sql,args=[]){return {sql,args,bind(...a){return stmt(sql,a)},async first(){return sqlite.prepare(sql).get(...args)||null},async all(){return {results:sqlite.prepare(sql).all(...args)}},async run(){const r=sqlite.prepare(sql).run(...args);return {meta:{changes:r.changes,last_row_id:Number(r.lastInsertRowid)}}}}}
-const DB={prepare:sql=>stmt(sql),async batch(rows){sqlite.exec('BEGIN');try{const out=[];for(const r of rows)out.push(await r.run());sqlite.exec('COMMIT');return out}catch(e){sqlite.exec('ROLLBACK');throw e}}};
+const DB={prepare:sql=>stmt(sql),async batch(rows){sqlite.exec('BEGIN');try{const out=[];for(const r of rows)out.push(await (/^SELECT\b/i.test(r.sql)?r.all():r.run()));sqlite.exec('COMMIT');return out}catch(e){sqlite.exec('ROLLBACK');throw e}}};
 const context={crypto:webcrypto,TextEncoder,TextDecoder,Request,Response,URL,Headers,AbortSignal,Uint8Array,ArrayBuffer,btoa,atob,console,Date,Intl,setTimeout,clearTimeout,fetch:()=>{throw Error('No upstream calls in account tests')}};vm.createContext(context);vm.runInContext(fs.readFileSync(require('path').join(__dirname,'../worker.js'),'utf8').replace('import { connect } from "cloudflare:sockets";\n','').replace('export default {','globalThis.worker = {'),context);
 const env={DB,CHAT_KEY_ENCRYPTION:'c'.repeat(64)},tasks={waitUntil(){}};
 async function call(token,path,data){const req=new Request('https://example.workers.dev/ledger-api/'+path,{method:data?'POST':'GET',headers:{origin:'https://ophelia-shouren.github.io',Authorization:'Bearer '+token,'CF-Connecting-IP':'192.0.2.1',...(data?{'Content-Type':'application/json'}:{})},...(data?{body:JSON.stringify(data)}:{})});const r=await context.worker.fetch(req,env,tasks);return {status:r.status,data:await r.json()};}
@@ -61,6 +61,37 @@ const seed='a'.repeat(64),other='b'.repeat(64),fresh='d'.repeat(64),password='co
  assert.equal((await call(emailSession,'auth/status')).data.authenticated,false);
  assert.equal((await call(other,'auth/login',{username:'OldUser1',password})).status,401);
  assert.equal((await call(other,'auth/login',{username:'OldUser1',password:newPassword})).status,200);
+ const adminSession=(await call(other,'auth/login',{username:'OldUser1',password:newPassword})).data.token;
+ sqlite.prepare('UPDATE ledger_user_codes SET code=? WHERE uid=?').run('ML-2A8C-38CF-66AA',uid);
+ assert.equal((await call(other,'management/access')).status,401);
+ assert.equal((await call(newLogin.data.token,'management/access')).data.allowed,false);
+ assert.equal((await call(newLogin.data.token,'management/account?query=OldUser1')).status,403);
+ assert.equal((await call(adminSession,'management/access')).data.allowed,true);
+ const lookup=await call(adminSession,'management/account?query=ML-2A8C-38CF-66AA');
+ assert.equal(lookup.status,200);
+ assert.equal(lookup.data.account.email,'1***@qq.com');
+ for(const forbidden of [newPassword,qqEmail,'password_hash','secret'])assert(!JSON.stringify(lookup.data).includes(forbidden));
+ assert.equal((await call(newLogin.data.token,'review-report',{room:'existing-group',reason:'外部举报'})).status,404);
+ const reportSeed='e'.repeat(64);
+ const reporterUid=await context.ledgerIdentity(new Request('https://e.test',{headers:{authorization:'Bearer '+reportSeed}}));
+ await call(reportSeed,'auth/register',{username:'Reporter3',password,confirmPassword:password,profile});
+ const reporter=(await call(reportSeed,'auth/login',{username:'Reporter3',password})).data.token;
+ sqlite.prepare('INSERT INTO members VALUES (?,?)').run('existing-group',reporterUid);
+ assert.equal((await call(reporter,'review-report',{room:'existing-group',reason:'举报测试'})).status,200);
+ const {reports}= (await call(adminSession,'management/reports')).data;
+ assert.equal(reports.length,1);
+ const id=reports[0].id;
+ sqlite.prepare('INSERT INTO messages (room,sender,body) VALUES (?,?,?)').run('existing-group',uid,'举报后发送的消息');
+ assert.equal((await call(reporter,'management/review',{id,reason:'非管理员'})).status,403);
+ assert.equal((await call(adminSession,'management/review',{id,reason:'   '})).status,400);
+ const reviewed=await call(adminSession,'management/review',{id,reason:'核查举报'});
+ assert.equal(reviewed.status,200);
+ assert.deepEqual(reviewed.data.messages.map(m=>m.body),['老聊天记录']);
+ assert.equal((await call(adminSession,'management/audit')).data.entries[0].reason,'核查举报');
+ assert.equal((await call(adminSession,'review-report/revoke',{id})).status,404);
+ assert.equal((await call(reporter,'review-report/revoke',{id})).status,200);
+ assert.equal((await call(adminSession,'management/review',{id,reason:'撤回后访问'})).status,404);
+ console.log('PASS: management roles, masked lookup, report scope, revocation and audit');
  console.log('PASS: QQ email binding, single-use codes, password reset and session revocation');
  console.log('PASS: legacy migration preserves UID/code/groups/messages; new account one-to-one identity; duplicate/case/mismatch rejection; cross-browser login; independent persona/avatar/frame; protected endpoints; hashed passwords/sessions; logout');
 })().catch(e=>{console.error(e);process.exitCode=1});

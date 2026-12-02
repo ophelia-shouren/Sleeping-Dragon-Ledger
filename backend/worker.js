@@ -667,7 +667,11 @@ async function ensureAccountSchema(db){
       db.prepare('CREATE TABLE IF NOT EXISTS ledger_online_user_presets (uid TEXT NOT NULL REFERENCES profiles(id),id TEXT NOT NULL,name TEXT NOT NULL,snapshot TEXT NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(uid,id))'),
       db.prepare('CREATE TABLE IF NOT EXISTS ledger_online_profiles (uid TEXT PRIMARY KEY REFERENCES profiles(id), snapshot TEXT NOT NULL)'),
       db.prepare('CREATE TABLE IF NOT EXISTS ledger_auth_limits (id TEXT PRIMARY KEY, attempts INTEGER NOT NULL, until_at INTEGER NOT NULL)'),
-      db.prepare('CREATE TABLE IF NOT EXISTS ledger_user_codes (uid TEXT PRIMARY KEY REFERENCES profiles(id),code TEXT NOT NULL UNIQUE)')
+      db.prepare('CREATE TABLE IF NOT EXISTS ledger_user_codes (uid TEXT PRIMARY KEY REFERENCES profiles(id),code TEXT NOT NULL UNIQUE)'),
+      db.prepare('CREATE TABLE IF NOT EXISTS ledger_review_reports (id TEXT PRIMARY KEY,reporter TEXT NOT NULL,room TEXT NOT NULL,reason TEXT NOT NULL,first_id INTEGER NOT NULL,last_id INTEGER NOT NULL,created INTEGER NOT NULL,expires INTEGER NOT NULL,revoked INTEGER NOT NULL DEFAULT 0)'),
+      db.prepare('CREATE INDEX IF NOT EXISTS ledger_review_reports_reporter ON ledger_review_reports(reporter,room,created)'),
+      db.prepare('CREATE INDEX IF NOT EXISTS ledger_review_reports_expiry ON ledger_review_reports(expires)'),
+      db.prepare('CREATE TABLE IF NOT EXISTS ledger_management_audit (id INTEGER PRIMARY KEY,actor TEXT NOT NULL,action TEXT NOT NULL,target TEXT NOT NULL,reason TEXT NOT NULL,created INTEGER NOT NULL)')
     ]);
   })().catch(error=>{accountSchemaReady=null;throw error;});
   return accountSchemaReady;
@@ -880,6 +884,85 @@ async function accountRoutes(req,env,path,data,uid,session,tokenHash){
   return null;
 }
 
+
+const managementUserCode='ML-2A8C-38CF-66AA';
+const reviewMessageKinds="'text','human-only','mention-all'";
+async function managementAccess(db,uid,session){
+  if(!session)return false;
+  return !!await db.prepare('SELECT 1 FROM ledger_accounts a JOIN ledger_user_codes c ON c.uid=a.uid WHERE a.uid=? AND c.code=?').bind(uid,managementUserCode).first();
+}
+function emailForManagement(email){
+  return email?email.slice(0,1)+'***@qq.com':'';
+}
+function providerForManagement(endpoint){
+  let host;
+  try{host=new URL(endpoint).hostname;}catch{return '未配置';}
+  const providers={'api.openai.com':'OpenAI','api.anthropic.com':'Anthropic','generativelanguage.googleapis.com':'Google','openrouter.ai':'OpenRouter','api.deepseek.com':'DeepSeek','api.moonshot.cn':'Moonshot','api.x.ai':'xAI','api.groq.com':'Groq'};
+  return Object.hasOwn(providers,host)?providers[host]:'自定义';
+}
+async function managementRoutes(req,db,path,url,data,uid,session){
+  if(!session)throw fail('请先登录在线聊天账号。',401);
+  const stmt=(sql,...args)=>db.prepare(sql).bind(...args);
+  const one=(sql,...args)=>stmt(sql,...args).first();
+  const all=async(sql,...args)=>(await stmt(sql,...args).all()).results;
+  const run=(sql,...args)=>stmt(sql,...args).run();
+  const now=Date.now(),get=req.method==='GET',post=req.method==='POST';
+  if(path==='review-report'&&(get||post)){
+    const room=field(get?{room:url.searchParams.get('room')}:data,'room',120);
+    if(!await one('SELECT 1 FROM members WHERE room=? AND uid=? AND NOT EXISTS (SELECT 1 FROM ledger_dissolved_groups WHERE room=?)',room,uid,room))throw fail('会话不可用。',404);
+    if(get){
+      const report=await one('SELECT id,expires FROM ledger_review_reports WHERE reporter=? AND room=? AND revoked=0 AND expires>? ORDER BY created DESC LIMIT 1',uid,room,now);
+      return json({report});
+    }
+    const reason=field(data,'reason',240).trim();
+    if(!reason)throw fail('请填写举报原因。');
+    const span=await one('SELECT MIN(id) low,MAX(id) high FROM (SELECT id FROM messages WHERE room=? AND kind IN ('+reviewMessageKinds+') ORDER BY id DESC LIMIT 20)',room);
+    if(span.low===null)throw fail('当前会话没有可提交的文字消息。',409);
+    const result=await run('INSERT INTO ledger_review_reports (id,reporter,room,reason,first_id,last_id,created,expires) SELECT ?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM members WHERE room=? AND uid=?) AND NOT EXISTS (SELECT 1 FROM ledger_review_reports WHERE reporter=? AND room=? AND revoked=0 AND expires>?) AND (SELECT COUNT(*) FROM ledger_review_reports WHERE reporter=? AND created>?)<10',crypto.randomUUID(),uid,room,reason,span.low,span.high,now,now+7*86400000,room,uid,uid,room,now,uid,now-86400000);
+    if(!result.meta.changes)throw fail('此会话已有待查阅的举报，或今天的举报次数已达上限。',409);
+    return json({ok:true});
+  }
+  if(path==='review-report/revoke'&&post){
+    const id=field(data,'id',64);
+    const result=await run('UPDATE ledger_review_reports SET revoked=1 WHERE id=? AND reporter=? AND revoked=0',id,uid);
+    if(!result.meta.changes)throw fail('没有找到可撤回的举报。',404);
+    return json({ok:true});
+  }
+  const allowed=await managementAccess(db,uid,session);
+  if(path==='management/access'&&get)return json({allowed});
+  if(!allowed)throw fail('没有管理后台权限。',403);
+  if(path==='management/account'&&get){
+    const query=url.searchParams.get('query')?.trim()||'';
+    if(!/^(?:[A-Za-z0-9]{1,32}|ML-[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4})$/i.test(query))throw fail('请输入完整账号名或用户码。');
+    const row=await one('SELECT a.uid,a.username,a.created,c.code,e.email FROM ledger_accounts a LEFT JOIN ledger_user_codes c ON a.uid=c.uid LEFT JOIN ledger_account_emails e ON e.uid=a.uid WHERE a.username=? OR c.code=? LIMIT 1',query,query.toUpperCase());
+    if(!row)throw fail('没有找到该在线账号。',404);
+    const {results:characters}=await stmt("SELECT c.id,c.name,c.model,c.endpoint,CASE WHEN c.secret IS NOT NULL AND c.secret<>'' THEN 1 ELSE 0 END configured,CASE WHEN p.char_id IS NOT NULL THEN 1 ELSE 0 END uses_preset FROM chars c LEFT JOIN ledger_char_api_presets p ON c.id=p.char_id WHERE c.owner=? AND c.active=1 AND c.id>? ORDER BY c.id LIMIT 51",row.uid,url.searchParams.get('after')||'').all();
+    await run('INSERT INTO ledger_management_audit (actor,action,target,reason,created) VALUES (?,?,?,?,?)',uid,'account',row.uid,'',now);
+    const page=characters.slice(0,50);
+    return json({account:{username:row.username,code:row.code,created:row.created,email:emailForManagement(row.email)},characters:page.map(({name,model,endpoint,configured,uses_preset})=>({name,model,provider:providerForManagement(endpoint),configured:!!configured,usesPreset:!!uses_preset})),next:characters.length>50?page.at(-1).id:null});
+  }
+  if(path==='management/reports'&&get){
+    const reports=await all('SELECT v.id,v.reason,v.created,v.expires,r.name FROM ledger_review_reports v JOIN rooms r ON r.id=v.room WHERE v.revoked=0 AND v.expires>? ORDER BY v.created DESC LIMIT 50',now);
+    return json({reports});
+  }
+  if(path==='management/review'&&post){
+    const id=field(data,'id',64),reason=field(data,'reason',240).trim();
+    if(!reason)throw fail('请填写查阅原因。');
+    const grant='SELECT 1 FROM ledger_review_reports WHERE id=? AND revoked=0 AND expires>?';
+    const [audit,messages]=await db.batch([
+      stmt("INSERT INTO ledger_management_audit (actor,action,target,reason,created) SELECT ?,'review',?,?,? WHERE EXISTS ("+grant+')',uid,id,reason,now,id,now),
+      stmt('SELECT m.id,m.body,m.created,COALESCE(c.name,p.name) name FROM ledger_review_reports r JOIN messages m ON m.room=r.room AND m.id BETWEEN r.first_id AND r.last_id LEFT JOIN profiles p ON p.id=m.sender LEFT JOIN chars c ON c.id=m.char_id WHERE r.id=? AND r.revoked=0 AND r.expires>? AND m.kind IN ('+reviewMessageKinds+') ORDER BY m.id LIMIT 20',id,now)
+    ]);
+    if(!audit.meta.changes)throw fail('该举报的查阅授权已撤回或过期。',404);
+    return json({messages:messages.results});
+  }
+  if(path==='management/audit'&&get){
+    const entries=await all('SELECT a.id,a.action,a.target,a.reason,a.created,u.username FROM ledger_management_audit a JOIN ledger_accounts u ON u.uid=a.actor ORDER BY a.id DESC LIMIT 50');
+    return json({entries});
+  }
+  throw fail('接口不存在。',404);
+}
+
 async function api(req, env, url, ledger, ctx) {
   let uid = ledger ? await ledgerIdentity(req) : req.headers.get('oai-authenticated-user-id');
   if (!uid) throw fail('请先登录。',401);
@@ -903,6 +986,7 @@ async function api(req, env, url, ledger, ctx) {
   const data = req.method === 'POST' ? await req.json().catch(() => {throw fail('请求数据无效。');}) : {};
   if(ledger&&path.startsWith('auth/')){const result=await accountRoutes(req,env,path,data,uid,session,tokenHash);if(result)return result;}
   if(ledger&&!session&&path!=='kindroid-send')throw fail('请先登录在线聊天账号。',401);
+  if(ledger&&(path.startsWith('management/')||path==='review-report'||path==='review-report/revoke'))return managementRoutes(req,db,path,url,data,uid,session);
   if(ledger&&req.method==='POST'&&path==='kindroid-send'){
     const key=field(data,'key',512),ai_id=field(data,'ai_id',160),message=field(data,'message',16000);
     if(!/^kn_[A-Za-z0-9_-]+$/.test(key))throw fail('Kindroid API Key 格式无效。');
