@@ -544,18 +544,117 @@ const ledgerOnline = (() => {
       localStorage.removeItem(sessionKey);resetAccountView();showLogin('密码已重置，请使用新密码登录。',data.username);
     });
   }
+
+  const managementCard=body=>'<section class="group-settings-card group-settings-block">'+body+'</section>';
+  const managementTime=value=>new Date(Number(value)).toLocaleString();
+  function showManagement(){
+    screen('管理后台',
+      managementCard('<h3>账号与 AI 配置</h3><form id="onlineManageAccount"><label>账号名或用户码<input name="query" maxlength="32" required></label><button type="submit">查询</button></form><div id="onlineManageAccountResult"></div>')+
+      managementCard('<h3>会话举报</h3><button type="button" id="onlineManageReports">查看待查阅举报</button>')+
+      managementCard('<h3>审计记录</h3><button type="button" id="onlineManageAudit">查看最近记录</button>')+end,showOwnAccount);
+    el('onlineManageReports').onclick=showManagementReports;
+    el('onlineManageAudit').onclick=showManagementAudit;
+    form('onlineManageAccount',async({query},serial)=>{
+      const target=el('onlineManageAccountResult');
+      target.replaceChildren();
+      await loadManagementAccount(query,serial);
+    });
+  }
+  async function loadManagementAccount(query,serial,after=''){
+    const result=await request('management/account?'+new URLSearchParams({query,after}));
+    if(!active(serial))return;
+    const {account,characters,next}=result;
+    const target=el('onlineManageAccountResult');
+    if(!after){
+      target.innerHTML='<p>账号 '+esc(account.username)+' · '+esc(account.code||'暂无用户码')+'</p>'+
+        '<p>绑定邮箱 '+esc(account.email||'未绑定')+' · 注册于 '+esc(managementTime(account.created))+'</p>';
+    }
+    target.insertAdjacentHTML('beforeend',characters.length?'<ul>'+characters.map(char=>
+      '<li>'+esc(char.name)+' · '+esc(char.provider)+' · '+esc(char.model||'无模型')+' · '+
+      (char.configured?'已配置':'未配置')+(char.usesPreset?' · API 预设':'')+'</li>').join('')+'</ul>':'<p>暂无受邀 AI。</p>');
+    if(next){
+      const more=document.createElement('button');more.type='button';more.textContent='查看更多角色';
+      target.append(more);
+      more.onclick=async()=>{
+        more.disabled=true;
+        try{await loadManagementAccount(query,serial,next);more.remove();}
+        catch(error){if(active(serial)){status(error.message);more.disabled=false;}}
+      };
+    }
+  }
+  async function showManagementReports(){
+    const serial=screen('会话举报','<p class="muted">正在读取可查阅的举报…</p>'+end,showManagement);
+    try{
+      const {reports}=await request('management/reports');if(!active(serial))return;
+      screen('会话举报',reports.map(report=>managementCard('<h3>'+esc(report.name)+'</h3><p>'+esc(report.reason)+
+        '</p><p class="muted">授权到期 '+esc(managementTime(report.expires))+'</p><button type="button" data-review-report="'+esc(report.id)+'">填写查阅理由</button>')).join('')+
+        (reports.length?'':'<p>暂无可查阅的举报。</p>')+end,showManagement);
+      el('ledgerOnline').querySelectorAll('[data-review-report]').forEach(button=>{
+        button.onclick=()=>showManagementReview(reports.find(report=>report.id===button.dataset.reviewReport));
+      });
+    }catch(error){if(active(serial))status(error.message);}
+  }
+  function showManagementReview(report){
+    screen('查阅会话举报',managementCard('<h3>'+esc(report.name)+'</h3><p>'+esc(report.reason)+
+      '</p><form id="onlineManagementReview"><label>查阅理由<textarea name="reason" maxlength="240" required></textarea></label><button type="submit">记录理由并查阅</button></form>')+end,showManagementReports);
+    form('onlineManagementReview',async({reason},serial)=>{
+      const {messages}=await request('management/review',{id:report.id,reason});
+      if(!active(serial))return;
+      screen('举报消息',messages.map(message=>managementCard('<strong>'+esc(message.name||'未知成员')+
+        '</strong> <small>'+esc(message.created)+'</small><p style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(message.body)+'</p>')).join('')+
+        (messages.length?'':'<p>授权范围内的消息已不可用。</p>')+end,showManagementReports);
+    });
+  }
+  async function showManagementAudit(){
+    const serial=screen('管理审计','<p class="muted">正在读取审计记录…</p>'+end,showManagement);
+    try{
+      const {entries}=await request('management/audit');if(!active(serial))return;
+      screen('管理审计',entries.map(entry=>managementCard('<p>'+esc(entry.username)+' · '+
+        (entry.action==='review'?'查阅举报':'查询账号')+' · '+esc(managementTime(entry.created))+'</p>'+
+        (entry.reason?'<p>'+esc(entry.reason)+'</p>':'')+'<small>'+esc(entry.target)+'</small>')).join('')+
+        (entries.length?'':'<p>暂无记录。</p>')+end,showManagement);
+    }catch(error){if(active(serial))status(error.message);}
+  }
+  async function showConversationReport(current){
+    const back=()=>members(current);
+    const serial=screen('举报会话','<p class="muted">正在读取举报状态…</p>'+end,back);
+    try{
+      const {report}=await request('review-report?room='+encodeURIComponent(current.id));
+      if(!active(serial))return;
+      const reportSerial=screen('举报会话',managementCard('<h3>'+esc(current.name)+'</h3>'+
+        (report?'<p>已授权查阅，授权到期 '+esc(managementTime(report.expires))+'。</p><button type="button" id="onlineRevokeReport">撤回查阅授权</button>':
+          '<p>提交即授权管理员为处理举报查阅当前最近最多 20 条文字消息，有效期 7 天，可随时撤回。图片和附件不在授权范围内。</p>'+
+          '<form id="onlineConversationReport"><label>举报原因<textarea name="reason" maxlength="240" required></textarea></label><button type="submit">提交举报并授权</button></form>'))+end,back);
+      if(!report){
+        form('onlineConversationReport',async({reason},formSerial)=>{
+          await request('review-report',{room:current.id,reason});
+          if(active(formSerial))showConversationReport(current);
+        });
+        return;
+      }
+      el('onlineRevokeReport').onclick=async event=>{
+        event.currentTarget.disabled=true;
+        try{await request('review-report/revoke',{id:report.id});if(active(reportSerial))showConversationReport(current);}
+        catch(error){if(active(reportSerial)){status(error.message);el('onlineRevokeReport').disabled=false;}}
+      };
+    }catch(error){if(active(serial))status(error.message);}
+  }
   function showOwnAccount(){
     const token=localStorage.getItem(sessionKey);
     if(!token||!me||onlineIdentity!==token)return open();
     const username=localStorage.getItem(accountNameKey)||'';
     const canReveal=sessionPassword?.token===token;
-    screen('我的账号','<section class="group-settings-card group-settings-block online-account-card">'+
+    const serial=screen('我的账号','<section class="group-settings-card group-settings-block online-account-card">'+
       '<p>账号名 <strong>'+esc(username)+'</strong></p>'+
       (canReveal?'<p>密码 <span id="onlineOwnPassword" style="overflow-wrap:anywhere;white-space:pre-wrap">••••••••</span></p><button type="button" id="onlineRevealPassword" aria-pressed="false">显示密码</button>':
         '<p class="muted">当前页面没有可显示的密码。使用密码重新登录后，可在本次打开的页面中查看。</p>')+
-      '<div class="row"><button type="button" id="onlineEmailBinding">绑定 QQ 邮箱</button><button type="button" id="onlineResetPassword">重置密码</button></div></section>'+end,rooms);
+      '<div class="row"><button type="button" id="onlineEmailBinding">绑定 QQ 邮箱</button><button type="button" id="onlineResetPassword">重置密码</button><button type="button" id="onlineManagement" hidden>管理后台</button></div></section>'+end,rooms);
     el('onlineEmailBinding').onclick=showEmailBinding;
     el('onlineResetPassword').onclick=()=>showAccountEmailForm(false,'',username,showOwnAccount);
+    void request('management/access').then(({allowed})=>{
+      if(!allowed||!active(serial))return;
+      const button=el('onlineManagement');button.hidden=false;button.onclick=showManagement;
+    }).catch(()=>{});
     if(!canReveal)return;
     const button=el('onlineRevealPassword'),password=el('onlineOwnPassword');
     const hide=()=>{
@@ -1573,8 +1672,10 @@ const ledgerOnline = (() => {
         (owner?'<section class="group-settings-card group-settings-block"><h3>群聊货币</h3><button type="button" id="onlineCurrencySettings">设置货币单位</button></section>':'')+
         (group?'<section class="group-settings-card group-settings-block"><h3>群公告</h3><button type="button" id="onlineAnnouncement">查看'+(owner?'／编辑':'')+'群公告</button></section>':'')+
         '<section class="group-settings-card group-settings-block"><h3>聊天显示</h3>'+setting('showTime','显示消息时间戳')+setting('showName','显示发言者名称')+setting('split','AI 回复分句显示')+'</section>'+
+        '<section class="group-settings-card group-settings-block"><h3>举报会话</h3><button type="button" id="onlineReportConversation">提交举报</button></section>'+
         (group?'<section class="group-settings-card group-settings-block"><h3>消息通知</h3><label class="mode-toggle group-settings-switch"><input type="checkbox" role="switch" id="onlineMute" '+(groupMuted(current.id)?'checked':'')+'><span aria-hidden="true"></span>消息免打扰</label></section>':'')+
         (group?'<section class="group-settings-card group-settings-block"><h3>群聊记忆</h3><p class="muted">仅用于当前群，独立于记忆同心圆。</p><button type="button" id="onlineOpenMemory" style="margin-top:8px">打开群记忆</button></section><section class="group-settings-card group-settings-block"><h3>服务器每日用量</h3><p id="onlineQuota" class="muted" role="status">正在读取用量…</p><div id="onlineD1Quota" class="muted"></div></section>':'');
+      el('onlineReportConversation').onclick=()=>showConversationReport(current);
       if(group){
         el('onlineAnnouncement').onclick=()=>announcement(current,owner);
         el('onlineMute').onchange=event=>{
