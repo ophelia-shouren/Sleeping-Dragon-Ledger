@@ -91,7 +91,16 @@ const seed='a'.repeat(64),other='b'.repeat(64),fresh='d'.repeat(64),password='co
  assert.equal((await call(adminSession,'review-report/revoke',{id})).status,404);
  assert.equal((await call(reporter,'review-report/revoke',{id})).status,200);
  assert.equal((await call(adminSession,'management/review',{id,reason:'撤回后访问'})).status,404);
- console.log('PASS: management roles, masked lookup, report scope, revocation and audit');
+ assert.equal((await call(newLogin.data.token,'management/accounts')).status,403);
+ const directory=await call(adminSession,'management/accounts');
+ assert.equal(directory.status,200);
+ assert.deepEqual(directory.data.accounts.find(row=>row.username==='OldUser1'),{
+   username:'OldUser1',code:'ML-2A8C-38CF-66AA',userName:'原用户'
+ });
+ assert.deepEqual((await call(adminSession,'management/accounts?after=olduser1')).data.accounts.map(row=>row.username),['Reporter3']);
+ assert.equal((await call(adminSession,'management/audit')).data.entries[0].action,'account-list');
+ console.log('PASS: management roles, account directory, masked lookup, report scope, revocation and audit');
  console.log('PASS: QQ email binding, single-use codes, password reset and session revocation');
  console.log('PASS: legacy migration preserves UID/code/groups/messages; new account one-to-one identity; duplicate/case/mismatch rejection; cross-browser login; independent persona/avatar/frame; protected endpoints; hashed passwords/sessions; logout');
 })().catch(e=>{console.error(e);process.exitCode=1});
+

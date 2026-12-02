@@ -931,6 +931,19 @@ async function managementRoutes(req,db,path,url,data,uid,session){
   const allowed=await managementAccess(db,uid,session);
   if(path==='management/access'&&get)return json({allowed});
   if(!allowed)throw fail('没有管理后台权限。',403);
+  if(path==='management/accounts'&&get){
+    const after=url.searchParams.get('after')||'';
+    if(!/^[A-Za-z0-9]{0,32}$/.test(after))throw fail('分页参数无效。');
+    const rows=await all(`SELECT a.username,c.code,COALESCE(
+      CASE WHEN json_valid(s.snapshot) THEN NULLIF(json_extract(s.snapshot,'$.name'),'') END,p.name,'') AS userName
+      FROM ledger_accounts a LEFT JOIN profiles p ON p.id=a.uid
+      LEFT JOIN ledger_online_profiles s ON s.uid=a.uid
+      LEFT JOIN ledger_user_codes c ON c.uid=a.uid
+      WHERE a.username COLLATE NOCASE>? ORDER BY a.username COLLATE NOCASE LIMIT 51`,after);
+    await run('INSERT INTO ledger_management_audit (actor,action,target,reason,created) VALUES (?,?,?,?,?)',uid,'account-list',after,'',now);
+    const accounts=rows.slice(0,50);
+    return json({accounts,next:rows.length>50?accounts.at(-1).username:null});
+  }
   if(path==='management/account'&&get){
     const query=url.searchParams.get('query')?.trim()||'';
     if(!/^(?:[A-Za-z0-9]{1,32}|ML-[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4})$/i.test(query))throw fail('请输入完整账号名或用户码。');
