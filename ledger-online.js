@@ -549,9 +549,10 @@ const ledgerOnline = (() => {
   const managementTime=value=>new Date(Number(value)).toLocaleString();
   function showManagement(){
     screen('管理后台',
-      managementCard('<h3>账号与 AI 配置</h3><form id="onlineManageAccount"><label>账号名或用户码<input name="query" maxlength="32" required></label><button type="submit">查询</button></form><div id="onlineManageAccountResult"></div>')+
+      managementCard('<h3>账号与 AI 配置</h3><button type="button" id="onlineManageDirectory">查看全部在线账号</button><form id="onlineManageAccount"><label>账号名或用户码<input name="query" maxlength="32" required></label><button type="submit">查询</button></form><div id="onlineManageAccountResult"></div>')+
       managementCard('<h3>会话举报</h3><button type="button" id="onlineManageReports">查看待查阅举报</button>')+
       managementCard('<h3>审计记录</h3><button type="button" id="onlineManageAudit">查看最近记录</button>')+end,showOwnAccount);
+    el('onlineManageDirectory').onclick=showManagementDirectory;
     el('onlineManageReports').onclick=showManagementReports;
     el('onlineManageAudit').onclick=showManagementAudit;
     form('onlineManageAccount',async({query},serial)=>{
@@ -559,6 +560,27 @@ const ledgerOnline = (() => {
       target.replaceChildren();
       await loadManagementAccount(query,serial);
     });
+  }
+  function showManagementDirectory(){
+    const serial=screen('在线账号列表',managementCard('<div id="onlineManageDirectoryRows" style="overflow-x:auto"></div><button type="button" id="onlineManageDirectoryMore">加载账号</button>')+end,showManagement);
+    const rows=el('onlineManageDirectoryRows'),more=el('onlineManageDirectoryMore');
+    rows.innerHTML='<table><thead><tr><th scope="col">User 昵称</th><th scope="col">账号名</th><th scope="col">用户码</th></tr></thead><tbody></tbody></table>';
+    let after='';
+    more.onclick=async()=>{
+      more.disabled=true;
+      try{
+        const {accounts,next}=await request('management/accounts?'+new URLSearchParams({after}));
+        if(!active(serial))return;
+        rows.querySelector('tbody').insertAdjacentHTML('beforeend',accounts.map(account=>
+          '<tr><td>'+esc(account.userName||'未设置')+'</td><td>'+esc(account.username)+'</td><td>'+esc(account.code||'未生成')+'</td></tr>').join(''));
+        if(!accounts.length&&!after)rows.insertAdjacentHTML('afterbegin','<p>暂无在线账号。</p>');
+        after=next||'';
+        more.textContent='加载更多';
+        more.hidden=!next;
+      }catch(error){if(active(serial))status(error.message);}
+      finally{more.disabled=false;}
+    };
+    more.click();
   }
   async function loadManagementAccount(query,serial,after=''){
     const result=await request('management/account?'+new URLSearchParams({query,after}));
@@ -610,7 +632,7 @@ const ledgerOnline = (() => {
     try{
       const {entries}=await request('management/audit');if(!active(serial))return;
       screen('管理审计',entries.map(entry=>managementCard('<p>'+esc(entry.username)+' · '+
-        (entry.action==='review'?'查阅举报':'查询账号')+' · '+esc(managementTime(entry.created))+'</p>'+
+        ({review:'查阅举报',account:'查询账号','account-list':'查看账号列表'}[entry.action]||'管理操作')+' · '+esc(managementTime(entry.created))+'</p>'+
         (entry.reason?'<p>'+esc(entry.reason)+'</p>':'')+'<small>'+esc(entry.target)+'</small>')).join('')+
         (entries.length?'':'<p>暂无记录。</p>')+end,showManagement);
     }catch(error){if(active(serial))status(error.message);}
