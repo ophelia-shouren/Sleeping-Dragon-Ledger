@@ -369,9 +369,10 @@ const ledgerOnline = (() => {
     return work;
   }
   const sessionKey='sleeping-dragon-online-session-v1',accountVisitedKey='sleeping-dragon-online-account-visited',accountNameKey='sleeping-dragon-online-account-name';
-  let onlineUserProfile=null,pendingOnlineAction=null;
+  let onlineUserProfile=null,pendingOnlineAction=null,sessionPassword=null;
   const accessToken=()=>localStorage.getItem(sessionKey)||identity();
   function resetAccountView(){
+    sessionPassword=null;
     clearTimeout(noticeTimer);clearTimeout(pollTimer);noticeSession=null;queuedNotice=null;resumeChat=null;
     el('onlineNotice')?.remove();roomsRequest=null;roomsAt=0;onlineIdentity=null;me=null;onlineUserProfile=null;syncedProfile=null;knownRooms=null;
     views.clear();pictures.clear();lookCache.clear();detailsInFlight.clear();feedsInFlight.clear();localTyping.clear();
@@ -392,7 +393,9 @@ const ledgerOnline = (() => {
       const result=await request('auth/login',{username:data.username,password:data.password});
       if(!active(serial))return;
       localStorage.setItem(sessionKey,result.token);localStorage.setItem(accountNameKey,result.username);localStorage.setItem(profileReadyKey,'1');
-      resetAccountView();await activate();
+      resetAccountView();onlineIdentity=result.token;
+      sessionPassword={token:result.token,value:data.password};
+      await activate();
     });
   }
   function showRegister(migration=false){
@@ -498,9 +501,35 @@ const ledgerOnline = (() => {
       finally{later(serial,refresh,delay);}
     },typeof delay==='function'?delay():delay);
   }
+  function showOwnAccount(){
+    const token=localStorage.getItem(sessionKey);
+    if(!token||!me||onlineIdentity!==token)return open();
+    const username=localStorage.getItem(accountNameKey)||'';
+    const canReveal=sessionPassword?.token===token;
+    screen('我的账号','<section class="group-settings-card group-settings-block online-account-card">'+
+      '<p>账号名 <strong>'+esc(username)+'</strong></p>'+
+      (canReveal?'<p>密码 <span id="onlineOwnPassword" style="overflow-wrap:anywhere;white-space:pre-wrap">••••••••</span></p><button type="button" id="onlineRevealPassword" aria-pressed="false">显示密码</button>':
+        '<p class="muted">当前页面没有可显示的密码。使用密码重新登录后，可在本次打开的页面中查看。</p>')+
+      '</section>'+end,rooms);
+    if(!canReveal)return;
+    const button=el('onlineRevealPassword'),password=el('onlineOwnPassword');
+    const hide=()=>{
+      password.textContent='••••••••';
+      button.textContent='显示密码';
+      button.setAttribute('aria-pressed','false');
+    };
+    el('dialog').addEventListener('close',hide,{once:true});
+    button.onclick=()=>{
+      if(button.getAttribute('aria-pressed')==='true'){hide();return;}
+      if(localStorage.getItem(sessionKey)!==token||sessionPassword?.token!==token)return open();
+      password.textContent=sessionPassword.value;
+      button.textContent='隐藏密码';
+      button.setAttribute('aria-pressed','true');
+    };
+  }
   function rooms(){
     room=null;
-    const serial=screen('在线聊天','<div class="row"><button class="primary" id="onlineNew">新建会话</button><button type="button" id="onlineUserProfile">在线 User 人设</button><button type="button" id="onlineAccountLogout">退出账号</button></div>'+end+'<div class="messages" id="onlineList"></div><p class="contact-signature" id="onlineSignature" tabindex="0" role="button" aria-label="查看个人用户码">BELONG TO S.J.&amp;L.S.R.</p>',undefined,'<button type="button" id="onlineJoin" style="margin-inline-start:auto;white-space:nowrap">输入邀请码</button>');
+    const serial=screen('在线聊天','<div class="row"><button class="primary" id="onlineNew">新建会话</button><button type="button" id="onlineUserProfile">在线 User 人设</button><button type="button" id="onlineOwnAccount">我的账号</button><button type="button" id="onlineAccountLogout">退出账号</button></div>'+end+'<div class="messages" id="onlineList"></div><p class="contact-signature" id="onlineSignature" tabindex="0" role="button" aria-label="查看个人用户码">BELONG TO S.J.&amp;L.S.R.</p>',undefined,'<button type="button" id="onlineJoin" style="margin-inline-start:auto;white-space:nowrap">输入邀请码</button>');
     const signature=el('onlineSignature');let revealingCode=false;
     const revealCode=async()=>{
       if(revealingCode)return;revealingCode=true;
@@ -511,6 +540,7 @@ const ledgerOnline = (() => {
     };
     signature.onclick=revealCode;signature.onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();void revealCode();}};
     el('onlineUserProfile').onclick=()=>void editOnlineUser();
+    el('onlineOwnAccount').onclick=showOwnAccount;
     el('onlineAccountLogout').onclick=()=>void logoutOnline();
     el('onlineNew').onclick=create;
     el('onlineJoin').onclick=()=>join();
