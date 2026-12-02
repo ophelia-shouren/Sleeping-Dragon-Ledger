@@ -671,7 +671,8 @@ async function ensureAccountSchema(db){
       db.prepare('CREATE TABLE IF NOT EXISTS ledger_review_reports (id TEXT PRIMARY KEY,reporter TEXT NOT NULL,room TEXT NOT NULL,reason TEXT NOT NULL,first_id INTEGER NOT NULL,last_id INTEGER NOT NULL,created INTEGER NOT NULL,expires INTEGER NOT NULL,revoked INTEGER NOT NULL DEFAULT 0)'),
       db.prepare('CREATE INDEX IF NOT EXISTS ledger_review_reports_reporter ON ledger_review_reports(reporter,room,created)'),
       db.prepare('CREATE INDEX IF NOT EXISTS ledger_review_reports_expiry ON ledger_review_reports(expires)'),
-      db.prepare('CREATE TABLE IF NOT EXISTS ledger_management_audit (id INTEGER PRIMARY KEY,actor TEXT NOT NULL,action TEXT NOT NULL,target TEXT NOT NULL,reason TEXT NOT NULL,created INTEGER NOT NULL)')
+      db.prepare('CREATE TABLE IF NOT EXISTS ledger_management_audit (id INTEGER PRIMARY KEY,actor TEXT NOT NULL,action TEXT NOT NULL,target TEXT NOT NULL,reason TEXT NOT NULL,created INTEGER NOT NULL)'),
+      db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS ledger_management_one_resolution ON ledger_management_audit(target) WHERE action='resolve-report'")
     ]);
   })().catch(error=>{accountSchemaReady=null;throw error;});
   return accountSchemaReady;
@@ -911,7 +912,7 @@ async function managementRoutes(req,db,path,url,data,uid,session){
     const room=field(get?{room:url.searchParams.get('room')}:data,'room',120);
     if(!await one('SELECT 1 FROM members WHERE room=? AND uid=? AND NOT EXISTS (SELECT 1 FROM ledger_dissolved_groups WHERE room=?)',room,uid,room))throw fail('会话不可用。',404);
     if(get){
-      const report=await one('SELECT id,expires FROM ledger_review_reports WHERE reporter=? AND room=? AND revoked=0 AND expires>? ORDER BY created DESC LIMIT 1',uid,room,now);
+      const report=await one('SELECT v.id,v.expires,EXISTS(SELECT 1 FROM ledger_management_audit a WHERE a.action=\'resolve-report\' AND a.target=v.id) handled FROM ledger_review_reports v WHERE reporter=? AND room=? AND revoked=0 AND expires>? ORDER BY created DESC LIMIT 1',uid,room,now);
       return json({report});
     }
     const reason=field(data,'reason',240).trim();
@@ -955,18 +956,28 @@ async function managementRoutes(req,db,path,url,data,uid,session){
     return json({account:{username:row.username,code:row.code,created:row.created,email:emailForManagement(row.email)},characters:page.map(({name,model,endpoint,configured,uses_preset})=>({name,model,provider:providerForManagement(endpoint),configured:!!configured,usesPreset:!!uses_preset})),next:characters.length>50?page.at(-1).id:null});
   }
   if(path==='management/reports'&&get){
-    const reports=await all('SELECT v.id,v.reason,v.created,v.expires,r.name FROM ledger_review_reports v JOIN rooms r ON r.id=v.room WHERE v.revoked=0 AND v.expires>? ORDER BY v.created DESC LIMIT 50',now);
+    const reports=await all('SELECT v.id,v.reason,v.created,v.expires,r.name FROM ledger_review_reports v JOIN rooms r ON r.id=v.room WHERE v.revoked=0 AND v.expires>? AND NOT EXISTS (SELECT 1 FROM ledger_management_audit a WHERE a.action=\'resolve-report\' AND a.target=v.id) ORDER BY v.created DESC LIMIT 50',now);
     return json({reports});
+  }
+  if(path==='management/resolve-report'&&post){
+    const id=field(data,'id',64),note=field(data,'note',240).trim();
+    if(!note)throw fail('请填写处理说明。');
+    const result=await run(`INSERT OR IGNORE INTO ledger_management_audit (actor,action,target,reason,created)
+      SELECT ?,'resolve-report',v.id,?,? FROM ledger_review_reports v
+      WHERE v.id=? AND v.revoked=0 AND v.expires>?
+      AND EXISTS (SELECT 1 FROM ledger_management_audit a WHERE a.actor=? AND a.action='review' AND a.target=v.id)`,uid,note,now,id,now,uid);
+    if(!result.meta.changes)throw fail('举报已处理、授权已失效，或尚未查阅。',409);
+    return json({ok:true});
   }
   if(path==='management/review'&&post){
     const id=field(data,'id',64),reason=field(data,'reason',240).trim();
     if(!reason)throw fail('请填写查阅原因。');
-    const grant='SELECT 1 FROM ledger_review_reports WHERE id=? AND revoked=0 AND expires>?';
+    const grant="SELECT 1 FROM ledger_review_reports v WHERE id=? AND revoked=0 AND expires>? AND NOT EXISTS (SELECT 1 FROM ledger_management_audit a WHERE a.action='resolve-report' AND a.target=v.id)";
     const [audit,messages]=await db.batch([
       stmt("INSERT INTO ledger_management_audit (actor,action,target,reason,created) SELECT ?,'review',?,?,? WHERE EXISTS ("+grant+')',uid,id,reason,now,id,now),
-      stmt('SELECT m.id,m.body,m.created,COALESCE(c.name,p.name) name FROM ledger_review_reports r JOIN messages m ON m.room=r.room AND m.id BETWEEN r.first_id AND r.last_id LEFT JOIN profiles p ON p.id=m.sender LEFT JOIN chars c ON c.id=m.char_id WHERE r.id=? AND r.revoked=0 AND r.expires>? AND m.kind IN ('+reviewMessageKinds+') ORDER BY m.id LIMIT 20',id,now)
+      stmt('SELECT m.id,m.body,m.created,COALESCE(c.name,p.name) name FROM ledger_review_reports r JOIN messages m ON m.room=r.room AND m.id BETWEEN r.first_id AND r.last_id LEFT JOIN profiles p ON p.id=m.sender LEFT JOIN chars c ON c.id=m.char_id WHERE r.id=? AND r.revoked=0 AND r.expires>? AND NOT EXISTS (SELECT 1 FROM ledger_management_audit a WHERE a.action=\'resolve-report\' AND a.target=r.id) AND m.kind IN ('+reviewMessageKinds+') ORDER BY m.id LIMIT 20',id,now)
     ]);
-    if(!audit.meta.changes)throw fail('该举报的查阅授权已撤回或过期。',404);
+    if(!audit.meta.changes)throw fail('该举报已处理，或查阅授权已撤回或过期。',404);
     return json({messages:messages.results});
   }
   if(path==='management/audit'&&get){

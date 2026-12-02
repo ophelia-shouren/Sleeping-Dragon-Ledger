@@ -92,6 +92,18 @@ const seed='a'.repeat(64),other='b'.repeat(64),fresh='d'.repeat(64),password='co
  assert.equal((await call(reporter,'review-report/revoke',{id})).status,200);
  assert.equal((await call(adminSession,'management/review',{id,reason:'撤回后访问'})).status,404);
  assert.equal((await call(newLogin.data.token,'management/accounts')).status,403);
+ assert.equal((await call(reporter,'review-report',{room:'existing-group',reason:'第二次举报'})).status,200);
+ const second=(await call(adminSession,'management/reports')).data.reports[0].id;
+ const resolution={id:second,note:'已核实并处理'};
+ assert.equal((await call(reporter,'management/resolve-report',resolution)).status,403);
+ assert.equal((await call(adminSession,'management/resolve-report',resolution)).status,409);
+ assert.equal((await call(adminSession,'management/review',{id:second,reason:'核查第二次举报'})).status,200);
+ assert.equal((await call(adminSession,'management/resolve-report',resolution)).status,200);
+ assert.equal((await call(adminSession,'management/resolve-report',resolution)).status,409);
+ assert.equal((await call(adminSession,'management/reports')).data.reports.length,0);
+ assert.equal((await call(adminSession,'management/review',{id:second,reason:'处理后复查'})).status,404);
+ assert.equal((await call(reporter,'review-report?room=existing-group')).data.report.handled,1);
+ assert.equal((await call(adminSession,'management/audit')).data.entries[0].action,'resolve-report');
  const directory=await call(adminSession,'management/accounts');
  assert.equal(directory.status,200);
  assert.deepEqual(directory.data.accounts.find(row=>row.username==='OldUser1'),{
