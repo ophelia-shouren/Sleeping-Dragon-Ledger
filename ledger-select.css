@@ -1,0 +1,39 @@
+#ledgerSelectPicker {
+  width:min(390px,calc(100% - 36px)); max-height:min(72dvh,540px);
+  padding:16px; border:1px solid var(--line,#786b4f); border-radius:18px;
+  background:var(--panel,#151b2b); color:var(--ink,#eee1c8);
+  font:inherit; box-shadow:0 20px 60px #0005; overflow:hidden;
+}
+#ledgerSelectPicker[open] { display:flex; flex-direction:column; gap:10px; }
+#ledgerSelectPicker::backdrop { background:#0005; }
+#ledgerSelectPicker h2 { margin:0; color:var(--gold,#dabe84); font-size:1.06rem; }
+#ledgerSelectPicker .ledger-select-options {
+  position:relative; display:grid; gap:5px; min-height:0; overflow:auto;
+  overscroll-behavior:contain; padding:3px;
+}
+#ledgerSelectPicker .ledger-select-group { padding:8px 4px 2px; color:var(--muted,#bcb29f); font-size:.82rem; }
+#ledgerSelectPicker button { font:inherit; -webkit-tap-highlight-color:transparent; }
+#ledgerSelectPicker .ledger-select-option {
+  width:100%; display:flex; justify-content:space-between; align-items:center;
+  gap:12px; margin:0; padding:8px 11px; min-height:43px;
+  border:1px solid transparent; border-radius:9px; text-align:start; overflow-wrap:anywhere;
+  background:var(--field,#0d1322); color:var(--ink,#eee1c8);
+}
+#ledgerSelectPicker .ledger-select-option[aria-pressed="true"] {
+  border-color:var(--accent-border,var(--gold,#dabe84));
+  background:var(--selected,var(--control,#293246)); color:var(--selected-ink,var(--ink,#eee1c8));
+}
+#ledgerSelectPicker .ledger-select-option[aria-pressed="true"]::after {
+  content:"✓"; flex:none; color:var(--gold,#dabe84);
+}
+#ledgerSelectPicker .ledger-select-option:focus-visible,
+#ledgerSelectPicker .ledger-select-cancel:focus-visible { outline:2px solid var(--gold,#dabe84); outline-offset:-2px; }
+#ledgerSelectPicker .ledger-select-option:disabled { opacity:.45; }
+#ledgerSelectPicker .ledger-select-cancel {
+  align-self:flex-end; min-height:40px; padding:6px 15px;
+  border:1px solid var(--line,#786b4f); border-radius:9px;
+  background:var(--control,#293246); color:var(--ink,#eee1c8);
+}
+#ledgerSelectPicker .ledger-select-option:hover:enabled { border-color:var(--gold,#dabe84); }
+:is(#billForm,#billPresetForm) > .bill-editor-actions { margin-block-start:16px; column-gap:12px; row-gap:8px; }
+:where(input[type="radio"],input[type="checkbox"],input[type="range"]) { accent-color:var(--gold); }

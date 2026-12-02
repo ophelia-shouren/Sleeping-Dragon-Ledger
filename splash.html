@@ -62,7 +62,10 @@
   }
   .theme-choice select { min-height: 36px; max-width: 112px; padding: 3px 6px; border: 1px solid currentColor; border-radius: 6px; color: inherit; background: transparent; font: inherit; }
   html[data-scheme="dark"] { color-scheme: dark; }
-  html[data-scheme="light"] { color-scheme: light; }
+  html[data-scheme="light"] {
+    color-scheme:light; --panel:#fffaf0; --ink:#534235; --gold:#765021; --line:#c7b696;
+    --field:#fcf7ed; --control:#f1e6d3; --selected:#e9d8b6;
+  }
   .stage.leaving { opacity: 0; transform: scale(1.03); filter: blur(5px); transition: opacity .35s, transform .35s, filter .35s; animation: none; }
   html[data-scheme="light"] body { background: radial-gradient(circle at 50% 42%, #fffaf0 0%, #eee4d4 60%, #d9c9b1 100%); color: #534235; }
   html[data-scheme="light"] .frame { border-color: #87623650; }
@@ -76,6 +79,8 @@
   html[data-scheme="light"] .enter:hover, html[data-scheme="light"] .enter:focus-visible { background: #fffaf1; box-shadow: 0 0 24px #aa77343a; }
   @media (prefers-reduced-motion: reduce) { .stage, .wheel { animation: none; } .stage.leaving { transition: none; } }
 </style>
+<link rel="stylesheet" href="./ledger-select.css">
+<script defer src="./ledger-select.js"></script>
 </head>
 <body>
 <canvas id="stars" aria-hidden="true"></canvas>
@@ -177,7 +182,7 @@
       setTimeout(() => notify('ledger-splash-enter'), reducedMotion.matches ? 0 : 350);
     });
     addEventListener('keydown', event => {
-      if (event.key === 'Escape') notify('ledger-splash-enter');
+      if (event.key === 'Escape' && !document.getElementById('ledgerSelectPicker')?.open) notify('ledger-splash-enter');
     });
     notify('ledger-splash-ready');
   }

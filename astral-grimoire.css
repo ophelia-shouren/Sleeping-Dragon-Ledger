@@ -158,9 +158,8 @@
 [data-skin="astral"] .astral-cover h1 { margin:0; font-weight:500; font-size:clamp(1.55rem,4.8vw,3.4rem); overflow-wrap:anywhere; }
 [data-skin="astral"] .astral-cover p { color:var(--muted); line-height:1.75; }
 [data-skin="astral"] .astral-crest {
-  aspect-ratio:1; width:100%; max-width:265px; justify-self:center; border-radius:50%; border:1px solid var(--line);
-  outline:1px dashed var(--line); outline-offset:-8px;
-  background: url("./astral-crest.svg") center / 86% no-repeat, radial-gradient(circle,var(--panel) 0%,var(--glow) 70%,transparent 71%);
+  position:relative; aspect-ratio:1; width:100%; max-width:265px; justify-self:center;
+  color:var(--gold);
 }
 [data-skin="astral"] .astral-ledger-strip {
   padding:10px clamp(10px,2vw,20px); background:var(--panel); border-block:1px solid var(--line);
