@@ -1,3 +1,4 @@
+import { connect } from "cloudflare:sockets";
 const json = (body, status = 200) => Response.json(body, {status, headers: {'Cache-Control':'no-store'}});
 const fail = (message, status = 400) => Object.assign(new Error(message), {status});
 const field = (data, key, max, required = true) => {
@@ -660,6 +661,8 @@ async function ensureAccountSchema(db){
       db.prepare('CREATE TABLE IF NOT EXISTS ledger_char_api_presets (char_id TEXT PRIMARY KEY REFERENCES chars(id), profile_id TEXT NOT NULL, profile_name TEXT NOT NULL)'),
       db.prepare('CREATE TABLE IF NOT EXISTS ledger_accounts (username TEXT PRIMARY KEY COLLATE NOCASE, uid TEXT NOT NULL UNIQUE REFERENCES profiles(id), salt TEXT NOT NULL, password_hash TEXT NOT NULL, iterations INTEGER NOT NULL, created INTEGER NOT NULL)'),
       db.prepare('CREATE TABLE IF NOT EXISTS ledger_sessions (token_hash TEXT PRIMARY KEY, uid TEXT NOT NULL REFERENCES profiles(id), created INTEGER NOT NULL)'),
+      db.prepare('CREATE TABLE IF NOT EXISTS ledger_account_emails (uid TEXT PRIMARY KEY REFERENCES ledger_accounts(uid), email TEXT NOT NULL)'),
+      db.prepare('CREATE TABLE IF NOT EXISTS ledger_email_codes (uid TEXT NOT NULL REFERENCES ledger_accounts(uid), purpose TEXT NOT NULL, email TEXT NOT NULL, code_hash TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL, PRIMARY KEY(uid,purpose))'),
       db.prepare('CREATE INDEX IF NOT EXISTS ledger_sessions_uid ON ledger_sessions(uid)'),
       db.prepare('CREATE TABLE IF NOT EXISTS ledger_online_user_presets (uid TEXT NOT NULL REFERENCES profiles(id),id TEXT NOT NULL,name TEXT NOT NULL,snapshot TEXT NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(uid,id))'),
       db.prepare('CREATE TABLE IF NOT EXISTS ledger_online_profiles (uid TEXT PRIMARY KEY REFERENCES profiles(id), snapshot TEXT NOT NULL)'),
@@ -694,17 +697,146 @@ function onlineProfileStatements(db,uid,snapshot){
     db.prepare('INSERT INTO ledger_person_look (uid,frame) VALUES (?,?) ON CONFLICT(uid) DO UPDATE SET frame=excluded.frame').bind(uid,JSON.stringify(snapshot.frame))
   ];
 }
-async function accountRateLimit(db,req,username){
+async function accountRateLimit(db,req,username,scope="",nameMax=12){
   const now=Date.now(),ip=req.headers.get('CF-Connecting-IP')||'unknown';
-  const keys=[['ip:'+await authDigest(ip),40],['name:'+await authDigest(username.toLowerCase()),12]];
+  const keys=[[scope+'ip:'+await authDigest(ip),40],[scope+'name:'+await authDigest(username.toLowerCase()),nameMax]];
   for(const [key,max] of keys){
     await db.prepare('INSERT INTO ledger_auth_limits (id,attempts,until_at) VALUES (?,1,?) ON CONFLICT(id) DO UPDATE SET attempts=CASE WHEN until_at<? THEN 1 ELSE attempts+1 END,until_at=CASE WHEN until_at<? THEN excluded.until_at ELSE until_at END').bind(key,now+900000,now,now).run();
     const row=await db.prepare('SELECT attempts FROM ledger_auth_limits WHERE id=?').bind(key).first();
     if(row.attempts>max)throw fail('尝试次数较多，请 15 分钟后重试。',429);
   }
 }
+
+async function sendAccountCode(env,email,code,purpose){
+  const user=env.SMTP_USER?.trim(),pass=env.SMTP_PASS?.trim();
+  if(!/^[a-zA-Z0-9._+-]+@qq\.com$/.test(user||'')||!pass)throw fail('邮件服务尚未配置。',503);
+  const socket=connect({hostname:'smtp.qq.com',port:465},{secureTransport:'on'});
+  const reader=socket.readable.getReader(),writer=socket.writable.getWriter();
+  const encoder=new TextEncoder(),decoder=new TextDecoder();
+  let buffer='';
+  async function readReply(expected){
+    while(true){
+      const end=buffer.indexOf('\r\n');
+      if(end<0){
+        const {value,done}=await reader.read();
+        if(done||buffer.length>16384)throw Error('SMTP reply incomplete');
+        buffer+=decoder.decode(value,{stream:true});
+        continue;
+      }
+      const line=buffer.slice(0,end);buffer=buffer.slice(end+2);
+      if(/^\d{3}-/.test(line))continue;
+      if(!expected.includes(Number(line.slice(0,3))))throw Error('SMTP command failed');
+      return;
+    }
+  }
+  async function command(line,...expected){
+    await writer.write(encoder.encode(line+'\r\n'));
+    await readReply(expected);
+  }
+  const timer=setTimeout(()=>{void socket.close().catch(()=>{});},10000);
+  try{
+    await readReply([220]);
+    await command('EHLO localhost',250);
+    await command('AUTH LOGIN',334);
+    await command(btoa(user),334);
+    await command(btoa(pass),235);
+    await command('MAIL FROM:<'+user+'>',250);
+    await command('RCPT TO:<'+email+'>',250,251);
+    await command('DATA',354);
+    const subject=purpose==='bind'?'眠龙记账 · 绑定邮箱':'眠龙记账 · 重置密码';
+    const content='你的验证码是 '+code+'，10 分钟内有效。若非你本人操作，请忽略此邮件。';
+    const encode=value=>to64(encoder.encode(value));
+    await command(['From: '+user,'To: '+email,'Subject: =?UTF-8?B?'+encode(subject)+'?=',
+      'Date: '+new Date().toUTCString(),'Message-ID: <'+crypto.randomUUID()+'@qq.com>',
+      'MIME-Version: 1.0','Content-Type: text/plain; charset=UTF-8','Content-Transfer-Encoding: base64','',
+      encode(content).match(/.{1,76}/g).join('\r\n'),'.'].join('\r\n'),250);
+  }catch{
+    throw fail('验证码邮件发送失败，请稍后重试。',503);
+  }finally{
+    clearTimeout(timer);
+    void socket.close().catch(()=>{});
+  }
+}
+async function emailCodeHash(env,uid,purpose,email,code){
+  if(!/^[a-f0-9]{64}$/.test(env.CHAT_KEY_ENCRYPTION||''))throw fail('账号服务暂时不可用。',503);
+  const encoder=new TextEncoder();
+  const key=await crypto.subtle.importKey('raw',encoder.encode(env.CHAT_KEY_ENCRYPTION),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+  return authHex(await crypto.subtle.sign('HMAC',key,encoder.encode(JSON.stringify(['ledger-email-code-v1',uid,purpose,email,code]))));
+}
+async function accountEmailRoutes(req,env,path,data,uid,session){
+  const db=env.DB,stmt=(sql,...params)=>db.prepare(sql).bind(...params);
+  if(path==='auth/email'&&req.method==='GET'){
+    if(!session)throw fail('请先登录在线聊天账号。',401);
+    const row=await stmt('SELECT email FROM ledger_account_emails WHERE uid=?',uid).first();
+    return json({email:row?.email||''});
+  }
+  if(req.method!=='POST'||!/^auth\/email\/(bind|reset)\/(send|confirm)$/.test(path))return null;
+  const [, ,purpose,action]=path.split('/'),now=Date.now();
+  const binding=purpose==='bind',sending=action==='send';
+  if(binding&&!session)throw fail('请先登录在线聊天账号。',401);
+  const email=typeof data.email==='string'?data.email.trim().toLowerCase():'';
+  if(!/^[a-z0-9][a-z0-9._-]{0,63}@qq\.com$/.test(email))throw fail('请输入完整的 QQ 邮箱。');
+  const username=binding?uid:accountName(data.username);
+  const resetMessage='如果账号已绑定此邮箱，验证码将发送到该邮箱。';
+  await accountRateLimit(db,req,JSON.stringify(['email',purpose,action,username.toLowerCase()]),'email:'+purpose+':'+action+':',sending?6:12);
+  await accountRateLimit(db,req,email,'email-recipient:'+purpose+':'+action+':',sending?6:12);
+  if(binding){
+    const row=await stmt('SELECT * FROM ledger_accounts WHERE uid=?',uid).first();
+    if(!row||typeof data.password!=='string'||data.password.length<8||data.password.length>128||
+      !samePasswordHash(row.password_hash,await accountPassword(data.password,row.salt,row.iterations,env))){
+      throw fail('当前密码不正确。',403);
+    }
+  }else{
+    const row=await stmt('SELECT a.uid FROM ledger_accounts a JOIN ledger_account_emails e ON e.uid=a.uid WHERE a.username=? AND e.email=?',username,email).first();
+    if(!row){
+      if(sending)return json({ok:true,message:resetMessage});
+      throw fail('验证码错误或已过期。');
+    }
+    uid=row.uid;
+  }
+  if(sending){
+    const random=new Uint32Array(1);
+    do{crypto.getRandomValues(random);}while(random[0]>=4294000000);
+    const code=String(random[0]%1000000).padStart(6,'0'),hash=await emailCodeHash(env,uid,purpose,email,code);
+    const reserved=await stmt('INSERT INTO ledger_email_codes (uid,purpose,email,code_hash,created,expires) VALUES (?,?,?,?,?,?) ON CONFLICT(uid,purpose) DO UPDATE SET email=excluded.email,code_hash=excluded.code_hash,created=excluded.created,expires=excluded.expires WHERE ledger_email_codes.created<=?',uid,purpose,email,hash,now,now+600000,now-60000).run();
+    if(!reserved.meta.changes){
+      if(!binding)return json({ok:true,message:resetMessage});
+      throw fail('请等 60 秒后再发送验证码。',429);
+    }
+    try{await sendAccountCode(env,email,code,purpose);}
+    catch(error){
+      await stmt('DELETE FROM ledger_email_codes WHERE uid=? AND purpose=? AND code_hash=?',uid,purpose,hash).run();
+      if(binding)throw error;
+    }
+    return json({ok:true,message:binding?'验证码已发送，请查收 QQ 邮箱。':resetMessage});
+  }
+  if(typeof data.code!=='string'||!/^[0-9]{6}$/.test(data.code))throw fail('请输入 6 位验证码。');
+  const hash=await emailCodeHash(env,uid,purpose,email,data.code);
+  const valid='SELECT 1 FROM ledger_email_codes WHERE uid=? AND purpose=? AND email=? AND code_hash=? AND expires>?';
+  const args=[uid,purpose,email,hash,now],statements=[];
+  if(binding){
+    statements.push(stmt('INSERT INTO ledger_account_emails (uid,email) SELECT ?,? WHERE EXISTS ('+valid+') ON CONFLICT(uid) DO UPDATE SET email=excluded.email',uid,email,...args));
+    statements.push(stmt("DELETE FROM ledger_email_codes WHERE uid=? AND purpose='reset' AND EXISTS ("+valid+')',uid,...args));
+  }else{
+    const password=data.newPassword;
+    if(typeof password!=='string'||password.length<8||password.length>128)throw fail('新密码请使用 8–128 位字符。');
+    if(password!==data.confirmPassword)throw fail('两次输入的密码不一致。');
+    const salt=to64(crypto.getRandomValues(new Uint8Array(24))),iterations=100000;
+    const passwordHash=await accountPassword(password,salt,iterations,env);
+    const bound=' AND EXISTS (SELECT 1 FROM ledger_account_emails WHERE uid=? AND email=?)';
+    statements.push(stmt('UPDATE ledger_accounts SET salt=?,password_hash=?,iterations=? WHERE uid=? AND EXISTS ('+valid+')'+bound,salt,passwordHash,iterations,uid,...args,uid,email));
+    statements.push(stmt('DELETE FROM ledger_sessions WHERE uid=? AND EXISTS ('+valid+')'+bound,uid,...args,uid,email));
+    statements.push(stmt("DELETE FROM ledger_email_codes WHERE uid=? AND purpose='bind' AND EXISTS ("+valid+')'+bound,uid,...args,uid,email));
+  }
+  statements.push(stmt('DELETE FROM ledger_email_codes WHERE uid=? AND purpose=? AND email=? AND code_hash=? AND expires>?',...args));
+  const [result]=await db.batch(statements);
+  if(!result.meta.changes)throw fail('验证码错误或已过期。');
+  return json({ok:true});
+}
+
 async function accountRoutes(req,env,path,data,uid,session,tokenHash){
   const db=env.DB,one=(sql,...args)=>db.prepare(sql).bind(...args).first();
+  if(path==='auth/email'||path.startsWith('auth/email/'))return accountEmailRoutes(req,env,path,data,uid,session);
   const account=await one('SELECT username FROM ledger_accounts WHERE uid=?',uid);
   if(req.method==='GET'&&path==='auth/status'){
     const existing=await one('SELECT id FROM profiles WHERE id=?',uid);

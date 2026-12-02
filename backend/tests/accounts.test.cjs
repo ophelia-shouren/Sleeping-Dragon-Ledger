@@ -2,7 +2,7 @@ const fs=require('fs'),vm=require('vm'),assert=require('node:assert/strict'),{Da
 const sqlite=new DatabaseSync(':memory:');sqlite.exec('PRAGMA foreign_keys=ON');sqlite.exec(fs.readdirSync(require('path').join(__dirname,'../migrations')).filter(n=>n.endsWith('.sql')).sort().map(n=>fs.readFileSync(require('path').join(__dirname,'../migrations',n),'utf8')).join('\n'));
 function stmt(sql,args=[]){return {sql,args,bind(...a){return stmt(sql,a)},async first(){return sqlite.prepare(sql).get(...args)||null},async all(){return {results:sqlite.prepare(sql).all(...args)}},async run(){const r=sqlite.prepare(sql).run(...args);return {meta:{changes:r.changes,last_row_id:Number(r.lastInsertRowid)}}}}}
 const DB={prepare:sql=>stmt(sql),async batch(rows){sqlite.exec('BEGIN');try{const out=[];for(const r of rows)out.push(await r.run());sqlite.exec('COMMIT');return out}catch(e){sqlite.exec('ROLLBACK');throw e}}};
-const context={crypto:webcrypto,TextEncoder,TextDecoder,Request,Response,URL,Headers,AbortSignal,Uint8Array,ArrayBuffer,btoa,atob,console,Date,Intl,setTimeout,clearTimeout,fetch:()=>{throw Error('No upstream calls in account tests')}};vm.createContext(context);vm.runInContext(fs.readFileSync(require('path').join(__dirname,'../worker.js'),'utf8').replace('export default {','globalThis.worker = {'),context);
+const context={crypto:webcrypto,TextEncoder,TextDecoder,Request,Response,URL,Headers,AbortSignal,Uint8Array,ArrayBuffer,btoa,atob,console,Date,Intl,setTimeout,clearTimeout,fetch:()=>{throw Error('No upstream calls in account tests')}};vm.createContext(context);vm.runInContext(fs.readFileSync(require('path').join(__dirname,'../worker.js'),'utf8').replace('import { connect } from "cloudflare:sockets";\n','').replace('export default {','globalThis.worker = {'),context);
 const env={DB,CHAT_KEY_ENCRYPTION:'c'.repeat(64)},tasks={waitUntil(){}};
 async function call(token,path,data){const req=new Request('https://example.workers.dev/ledger-api/'+path,{method:data?'POST':'GET',headers:{origin:'https://ophelia-shouren.github.io',Authorization:'Bearer '+token,'CF-Connecting-IP':'192.0.2.1',...(data?{'Content-Type':'application/json'}:{})},...(data?{body:JSON.stringify(data)}:{})});const r=await context.worker.fetch(req,env,tasks);return {status:r.status,data:await r.json()};}
 const seed='a'.repeat(64),other='b'.repeat(64),fresh='d'.repeat(64),password='correct horse 123',profile={name:'原用户',gender:'女',personality:'独立在线性格',description:'独立设定',avatar:'data:image/png;base64,YQ==',frame:{src:'https://example.com/frame.png',scale:1.2,x:3,y:4,ring:true}};
@@ -35,5 +35,32 @@ const seed='a'.repeat(64),other='b'.repeat(64),fresh='d'.repeat(64),password='co
  assert.equal((await call(session,'rooms')).data[0].id,'existing-group');
  await call(session,'online-profile-presets',{action:'delete',id:presetId});assert.equal((await call(session,'online-profile-presets')).data.presets.length,0);
  await call(session,'auth/logout',{});assert.equal((await call(session,'rooms')).status,401);
+ const qqEmail='123456@qq.com',newPassword='updated password 456';
+ let delivered;
+ context.sendAccountCode=async(_env,email,code,purpose)=>{delivered={email,code,purpose};};
+ const login=await call(other,'auth/login',{username:'OldUser1',password});
+ const emailSession=login.data.token;
+ assert.equal((await call(other,'auth/email/bind/send',{email:qqEmail,password})).status,401);
+ assert.equal((await call(emailSession,'auth/email/bind/send',{email:qqEmail,password:'wrong password'})).status,403);
+ assert.equal((await call(emailSession,'auth/email/bind/send',{email:qqEmail,password})).status,200);
+ assert.equal(delivered.email,qqEmail);
+ assert.equal(delivered.purpose,'bind');
+ const binding={email:qqEmail,password,code:delivered.code};
+ assert.equal((await call(emailSession,'auth/email/bind/confirm',binding)).status,200);
+ assert.equal((await call(emailSession,'auth/email/bind/confirm',binding)).status,400);
+ assert.equal((await call(emailSession,'auth/email')).data.email,qqEmail);
+ delivered=null;
+ const recovery={username:'OldUser1',email:qqEmail};
+ assert.equal((await call(other,'auth/email/reset/send',{...recovery,email:'123@qq.com'})).status,200);
+ assert.equal(delivered,null);
+ assert.equal((await call(other,'auth/email/reset/send',recovery)).status,200);
+ assert.equal(delivered.purpose,'reset');
+ const reset={...recovery,newPassword,confirmPassword:newPassword,code:delivered.code};
+ assert.equal((await call(other,'auth/email/reset/confirm',reset)).status,200);
+ assert.equal((await call(other,'auth/email/reset/confirm',reset)).status,400);
+ assert.equal((await call(emailSession,'auth/status')).data.authenticated,false);
+ assert.equal((await call(other,'auth/login',{username:'OldUser1',password})).status,401);
+ assert.equal((await call(other,'auth/login',{username:'OldUser1',password:newPassword})).status,200);
+ console.log('PASS: QQ email binding, single-use codes, password reset and session revocation');
  console.log('PASS: legacy migration preserves UID/code/groups/messages; new account one-to-one identity; duplicate/case/mismatch rejection; cross-browser login; independent persona/avatar/frame; protected endpoints; hashed passwords/sessions; logout');
 })().catch(e=>{console.error(e);process.exitCode=1});
