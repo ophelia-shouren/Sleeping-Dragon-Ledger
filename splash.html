@@ -48,6 +48,9 @@
   .divider { width: 90px; height: 1px; margin: 12px auto 8px; background: linear-gradient(90deg, transparent, #dabe84a6, transparent); }
   .subtitle { margin: 0; color: #d6cec0; font-size: 11px; line-height: 1.8; letter-spacing: .18em; }
   .enter { display: inline-grid; place-items: center; min-height: 44px; margin-top: 23px; padding: 0 25px; border: 1px solid #dabe8470; border-radius: 99px; color: #ebd9b4; font-size: 12px; letter-spacing: .24em; text-decoration: none; background: #dabe840d; }
+  .enter { -webkit-tap-highlight-color:transparent; -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
+  .enter:focus:not(:focus-visible) { outline:none; }
+  .enter:focus-visible { outline:1px solid currentColor; outline-offset:4px; }
   .enter:hover, .enter:focus-visible { background: #dabe8424; box-shadow: 0 0 24px #dabe8438; }
   .theme-choice {
     position: fixed; z-index: 1;

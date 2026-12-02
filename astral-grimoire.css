@@ -1,29 +1,37 @@
 .swatch.astral {
-  --swatch: linear-gradient(135deg, #faf5e7 0 45%, #b29455 45% 54%, #141319 54%);
+  --swatch: linear-gradient(135deg, #fffaf0 0 45%, #b79454 45% 54%, #0b0e18 54%);
 }
 :root[data-skin="astral"] {
   color-scheme: light;
-  --bg:#f6f2e8; --glow:#ede2c7; --ink:#302c25; --muted:#625746; --gold:#79581f;
-  --line:#cdbd98; --panel:#fffdf7; --panel-hi:#f7efd9; --sidebar:#eee5cf;
-  --field:#fffdf7; --control:#f1e8d0; --label:#5b492d; --accent-border:#ac8950;
-  --selected:#e7d5a9; --selected-ink:#392b15; --hover-ink:#392b15;
-  --hero-light:#f3e9d0; --hero-dark:#e6d7b2; --hero-end:#f4ecdb; --hero-copy:#4d3d25;
-  --ornament:#b29760; --button-hi:#e7d5a9; --button-lo:#d5bb7e; --button-border:#a68245; --button-ink:#302413;
-  --badge:#eee3c4; --track:#e9dfc6; --bar-low:#9b793f; --notice:#f4ebd2; --green:#34624d; --expense:#8e4139;
-  --chat-char-paper:#fffdf7; --chat-char-ink:#302c25; --chat-user-paper:#ecdfbc; --chat-user-ink:#382b16;
+  --bg:#eee4d4; --glow:#fffaf0; --ink:#382e25; --muted:#685243; --gold:#765021;
+  --line:#c7b696; --panel:#fffaf0; --panel-hi:#f5ecdc; --sidebar:#eee4d4;
+  --field:#fcf7ed; --control:#f1e6d3; --label:#5b4836; --accent-border:#a68250;
+  --selected:#e9d8b6; --selected-ink:#392b1b; --hover-ink:#392b1b;
+  --hero-light:#fffaf0; --hero-dark:#eee4d4; --hero-end:#e1d2bb; --hero-copy:#51341e;
+  --ornament:#b49970; --button-hi:#eee0c7; --button-lo:#dfccaa; --button-border:#9d7947; --button-ink:#352719;
+  --badge:#f0e4cf; --track:#e9deca; --bar-low:#9b793f; --notice:#f4ebda; --green:#34624d; --expense:#8e4139;
+  --chat-char-paper:#fffaf0; --chat-char-ink:#382e25; --chat-user-paper:#ecdfc9; --chat-user-ink:#382b1b;
+  --astral-scene-center:#fffaf0; --astral-scene-mid:#eee4d4; --astral-scene-edge:#d9c9b1;
+  --astral-desktop-surface:#fbf5e9; --astral-desktop-line:#ad946b;
 }
-@media (prefers-color-scheme: dark) {
-  :root[data-skin="astral"] {
-    color-scheme: dark;
-    --bg:#111116; --glow:#28231b; --ink:#f1e8d5; --muted:#c1b294; --gold:#e1c381;
-    --line:#665637; --panel:#1c1b20; --panel-hi:#28251f; --sidebar:#18171b;
-    --field:#151419; --control:#2d281f; --label:#e6d4af; --accent-border:#ad8a4e;
-    --selected:#4b3d25; --selected-ink:#f9e9c8; --hover-ink:#fff0cc;
-    --hero-light:#2d261a; --hero-dark:#19181d; --hero-end:#222025; --hero-copy:#e6d7bb;
-    --ornament:#7a633c; --button-hi:#e3c685; --button-lo:#be9956; --button-border:#d0ac65; --button-ink:#241a0d;
-    --badge:#3e3425; --track:#302b22; --bar-low:#b79454; --notice:#332c21; --green:#a3c7ad; --expense:#f4aa93;
-    --chat-char-paper:#25232b; --chat-char-ink:#f1e8d5; --chat-user-paper:#41351f; --chat-user-ink:#f5e7c9;
-  }
+:root[data-skin="astral"][data-astral-scheme="dark"],
+[data-skin="astral"] #dialog.reader-night {
+  color-scheme: dark;
+  --bg:#0b0e18; --glow:#192138; --ink:#f3e7cf; --muted:#c3b7a3; --gold:#e3c78d;
+  --line:#665a47; --panel:#141a2b; --panel-hi:#1c253b; --sidebar:#0e1423;
+  --field:#0f1526; --control:#1d2740; --label:#e6d7b8; --accent-border:#b29661;
+  --selected:#303951; --selected-ink:#f9e9c8; --hover-ink:#fff0cc;
+  --hero-light:#192138; --hero-dark:#0b0e18; --hero-end:#06080f; --hero-copy:#e8dcc4;
+  --ornament:#8b7758; --button-hi:#e3c78d; --button-lo:#be9956; --button-border:#d0ac65; --button-ink:#241a0d;
+  --badge:#252e44; --track:#222c44; --bar-low:#b79454; --notice:#202a3e; --green:#a3c7ad; --expense:#f4aa93;
+  --chat-char-paper:#192239; --chat-char-ink:#f3e7cf; --chat-user-paper:#29344d; --chat-user-ink:#f5e7c9;
+  --astral-scene-center:#192138; --astral-scene-mid:#0b0e18; --astral-scene-edge:#06080f;
+  --astral-desktop-surface:#141a2b; --astral-desktop-line:#665a47;
+}
+[data-skin="astral"] #dialog.reader-night,
+[data-skin="astral"] #dialog.reader-night .story-header {
+  background:var(--panel) !important;
+  color:var(--ink) !important;
 }
 [data-skin="astral"] body {
   background: radial-gradient(ellipse at 75% 0, var(--glow), transparent 42rem), var(--bg);
@@ -198,22 +206,6 @@
   [data-skin="astral"] body.full-chat .chat-thread { padding:0 8px max(5px,env(safe-area-inset-bottom)); }
 }
 
-[data-skin="astral"] {
-  --astral-desktop-sky:#eef0f8;
-  --astral-desktop-nebula:#d5def4;
-  --astral-desktop-violet:#e3dbf3;
-  --astral-desktop-surface:#f5f6fc;
-  --astral-desktop-line:#adb9d6;
-}
-@media (prefers-color-scheme: dark) {
-  [data-skin="astral"] {
-    --astral-desktop-sky:#0b1020;
-    --astral-desktop-nebula:#1a2a50;
-    --astral-desktop-violet:#211738;
-    --astral-desktop-surface:#131c31;
-    --astral-desktop-line:#48567c;
-  }
-}
 [data-skin="astral"] body:not(.full-chat) > main:has(#view[data-page="home"]) {
   width:100%; max-width:none; margin:0; padding:0;
 }
@@ -222,8 +214,7 @@
   gap:clamp(16px,3dvh,26px);
   padding:0 clamp(15px,6vw,40px) max(28px,env(safe-area-inset-bottom));
   border-color:var(--astral-desktop-line); border-radius:0; outline:0; box-shadow:none;
-  background:radial-gradient(ellipse at 24% 22%,var(--astral-desktop-nebula),transparent 65%),
-    radial-gradient(ellipse at 88% 65%,var(--astral-desktop-violet),transparent 60%),var(--astral-desktop-sky);
+  background:radial-gradient(circle at 50% 42%,var(--astral-scene-center),var(--astral-scene-mid) 58%,var(--astral-scene-edge));
 }
 [data-skin="astral"] .astral-desktop::before {
   inset:0; border:0; border-radius:0;
@@ -235,7 +226,7 @@
   position:sticky; top:0; z-index:2; display:block; align-self:start;
   padding:max(14px,env(safe-area-inset-top)) 0 12px; text-align:center;
   border:0; border-bottom:1px solid var(--astral-desktop-line);
-  background:var(--astral-desktop-sky);
+  background:var(--astral-scene-mid);
 }
 [data-skin="astral"] .astral-desktop-clock .ledger-home-clock { margin:4px 0 0; }
 [data-skin="astral"] .astral-desktop-clock time { font-size:clamp(2.1rem,10vw,3.2rem); }
@@ -257,7 +248,7 @@
 }
 [data-skin="astral"] #astralWidgetSelect {
   position:absolute; top:9px; right:9px; width:auto; min-width:72px; min-height:38px; margin:0; padding:3px 6px;
-  border:1px solid var(--astral-desktop-line); border-radius:8px; color:var(--gold); background:var(--astral-desktop-sky);
+  border:1px solid var(--astral-desktop-line); border-radius:8px; color:var(--gold); background:var(--astral-scene-mid);
   font-size:.78rem;
 }
 [data-skin="astral"] .astral-launcher button,
