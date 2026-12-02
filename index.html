@@ -902,7 +902,7 @@ html #dialog.reader-polished:not(.reader-immersive) .story-header{background:var
 :is(body[data-native-selection="off"] #view,#dialog .group-room,#dialog #ledgerOnline) [contenteditable]:not([contenteditable="false"]) *{
   -webkit-user-select:text!important;user-select:text!important;-webkit-touch-callout:default!important;
 }
-</style><link rel="stylesheet" href="./mist-theme.css"><link rel="stylesheet" href="./dawn-frost.css?v=chat-colors"><link rel="stylesheet" href="./obsidian-duet.css?v=5"><link rel="stylesheet" href="./rose-graphite.css?v=4"><link rel="stylesheet" href="./baker-street.css?v=3"><link rel="stylesheet" href="./astral-grimoire.css?v=10"><link rel="stylesheet" href="./ledger-select.css"><script defer src="./ledger-select.js"></script></head>
+</style><link rel="stylesheet" href="./mist-theme.css"><link rel="stylesheet" href="./dawn-frost.css?v=chat-colors"><link rel="stylesheet" href="./obsidian-duet.css?v=5"><link rel="stylesheet" href="./rose-graphite.css?v=4"><link rel="stylesheet" href="./baker-street.css?v=3"><link rel="stylesheet" href="./astral-grimoire.css?v=13"><link rel="stylesheet" href="./ledger-select.css"><script defer src="./ledger-select.js"></script></head>
 <body><aside><div class="brand"><button type="button" id="siteMenuToggle" data-action="siteMenu" aria-label="主菜单" aria-controls="siteMenu" aria-expanded="false"><span aria-hidden="true">♜</span></button><div>眠龙勿扰<small>LET SLEEPING DRAGONS LIE</small></div></div><div id="siteMenu" hidden><div class="navtitle">私人金库</div><nav><button data-page="home">◈　金库总览</button><button data-page="ledger">▤　收支明细</button><button data-page="report">◷　周期结算</button></nav><div class="navtitle">魔法通信</div><nav><button data-page="chat">✧　魔法通信</button><button data-page="cards">♧　人设与世界书</button><button data-page="api">⚙　API 连接</button><button data-page="backup">⬡　存档管理</button></nav><footer><i></i> 本机存档 <small id="ledgerLocale">HOGWARTS · PRIVATE LEDGER</small></footer><header class="site-menu-info"><span><span id="ledgerLocation">霍格沃茨</span> <b> / </b> 私人账本</span><div class="header-actions"><span id="date"></span><button type="button" data-action="support">询问客服</button></div></header></div><nav class="desktop-menu-rail" aria-label="主导航快捷入口"><button type="button" data-page="home" aria-label="金库总览" title="金库总览"><span aria-hidden="true">◈</span></button><button type="button" data-page="ledger" aria-label="收支明细" title="收支明细"><span aria-hidden="true">▤</span></button><button type="button" data-page="report" aria-label="周期结算" title="周期结算"><span aria-hidden="true">◷</span></button><button type="button" data-page="chat" aria-label="魔法通信" title="魔法通信"><span aria-hidden="true">✧</span></button><button type="button" data-page="cards" aria-label="人设与世界书" title="人设与世界书"><span aria-hidden="true">♧</span></button><button type="button" data-page="api" aria-label="API 连接" title="API 连接"><span aria-hidden="true">⚙</span></button><button type="button" data-page="backup" aria-label="存档管理" title="存档管理"><span aria-hidden="true">⬡</span></button></nav></aside>
 <time id="ledgerPageTime" hidden aria-label="当前时间"></time><main><div id="view"></div></main><input type="file" id="chatImage" accept="image/png,image/jpeg,image/webp,image/gif" hidden><div id="homeOrb" class="home-orb" hidden><button type="button" class="home-orb-owl" data-action="homeOrb" aria-label="主页快捷菜单"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><path fill="currentColor" fill-rule="evenodd" d="M20 3C12 3 7 8 7 15c0 2 .5 4 1.5 5.5C5.5 24 5 29 7 32c1.2 1.6 3 1.7 4.6.4 1.2 2 3 3.4 5.1 4l-.8 1.1h-3a1 1 0 0 1 0-2h.5l1-1.2L19 35v2.5a1 1 0 0 0 2 0V35l4.6-.7 1 1.2h.5a1 1 0 0 1 0 2h-3l-.8-1.1c2.1-.6 3.9-2 5.1-4 1.6 1.3 3.4 1.2 4.6-.4 2-3 1.5-8-1.5-11.5A11 11 0 0 0 33 15c0-7-5-12-13-12Zm-5.5 9.5a1.7 1.7 0 1 0 0 3.4 1.7 1.7 0 0 0 0-3.4Zm11 0a1.7 1.7 0 1 0 0 3.4 1.7 1.7 0 0 0 0-3.4ZM20 16l-2 1.8 2 2.4 2-2.4Z"/></svg></button><span id="storyOrbStatus" class="story-orb-status" hidden><strong id="storyOrbLabel"></strong><small id="storyOrbCount" hidden></small></span><button type="button" id="storyOrbJump" data-action="storyOrbJump" hidden>→</button><div id="teaOrbJobs" hidden></div></div><div id="toast" role="status"></div><div id="minchoProgress" hidden><div id="minchoProgressLabel">正在下载明朝字体</div><progress id="minchoProgressBar" max="100" value="0" aria-labelledby="minchoProgressLabel"></progress><output id="minchoPercent">0%</output></div><dialog id="orbQuickDialog"></dialog><dialog id="teaTools" aria-labelledby="teaToolsTitle"></dialog><dialog id="dialog"></dialog><dialog id="modelError"></dialog><dialog id="deviceLock"></dialog><dialog id="calculator" aria-labelledby="calculatorTitle"></dialog>
 <script>
@@ -5870,6 +5870,7 @@ function openHomeOrb(){
   const options=state.profiles.map(p=>'<option value="'+esc(p.id)+'" '+(p.id===current?'selected':'')+'>'+esc(p.name+' · '+p.model)+'</option>').join('');
   const panel=$('orbQuickDialog'),canGoBack=$('dialog').open||page!=='home';
   const html='<h2>快捷导航</h2><div class="row"><button type="button" class="primary" data-action="orbHome">回到主页</button>'+(canGoBack?'<button type="button" data-action="orbBack">← 返回上一级</button>':'')+'<button type="button" data-action="orbCancel">取消</button></div>'+
+    (state.skin==='astral'?'<div class="astral-orb-scheme"><label class="astral-orb-manual"><input type="checkbox" id="astralSchemeManual" '+(astralManualScheme?'checked':'')+'>手动切换</label><label class="mode-toggle"><small aria-hidden="true">日间</small><input type="checkbox" id="astralNightSwitch" role="switch" aria-label="星穹秘典夜间模式" '+(astralSkinScheme()==='dark'?'checked':'')+' '+(astralManualScheme?'':'disabled')+'><span aria-hidden="true"></span><small aria-hidden="true">夜间</small></label></div>':'')+
     '<h3 class="quick-model-heading">快速更换 API 预设</h3><p class="muted">'+(c?'应用于 '+esc(displayName(c)):'应用于全局默认预设')+'</p>'+
     (options?'<form id="quickProfileForm" data-contact="'+esc(c?.id||'')+'"><label>API 预设<select name="profile"><option value="">'+(c?'跟随全局预设':'未选择预设')+'</option>'+options+'</select></label><label>预设模型<select name="quickModel" disabled></select></label><p class="muted" role="status" aria-live="polite"></p><div class="row"><button type="button" data-load-quick-models>读取模型</button><button class="primary">应用预设</button></div></form>':'<p class="muted">还没有已保存的 API 预设。</p>');
   panel.innerHTML=html;
@@ -7218,13 +7219,32 @@ function astralDesktop(){
     '<div class="astral-widgets"><button type="button" data-page="vault"><small>当前结余</small><strong>'+money(balance)+'</strong></button>'+
     '<button type="button" data-action="new"><small>快捷记账</small><strong>＋ 记一笔</strong></button></div></section>';
 }
+let astralNavigationPending=false;
+function astralNavigationContent(){
+  const panel=[...document.querySelectorAll('dialog:modal')].at(-1);
+  if(!panel)return [$('view')];
+  return [...panel.children].filter(node=>node.id!=='homeOrb'&&!node.hidden);
+}
 function astralNavigate(change){
-  if(state.skin!=='astral'||matchMedia('(prefers-reduced-motion: reduce)').matches){change();return;}
-  if(document.startViewTransition){document.startViewTransition(change);return;}
-  change();
-  const next=[...document.querySelectorAll('dialog:modal')].at(-1)||$('view');
-  next.animate?.([{opacity:0,translate:'0 6px'},{opacity:1,translate:'0 0'}],
-    {duration:210,easing:'cubic-bezier(.22,1,.36,1)'});
+  if(state.skin!=='astral'||matchMedia('(prefers-reduced-motion: reduce)').matches||!Element.prototype.animate){change();return;}
+  if(astralNavigationPending)return;
+  astralNavigationPending=true;
+  const outgoing=astralNavigationContent().map(node=>node.animate(
+    [{opacity:1,translate:'0 0'},{opacity:0,translate:'0 -4px'}],
+    {duration:100,easing:'ease-in',fill:'forwards'}));
+  Promise.allSettled(outgoing.map(animation=>animation.finished)).then(()=>{
+    try{
+      if(deviceLocked)return;
+      change();
+      for(const node of astralNavigationContent()){
+        node.animate([{opacity:0,translate:'0 6px'},{opacity:1,translate:'0 0'}],
+          {duration:240,easing:'cubic-bezier(.22,1,.36,1)'});
+      }
+    }finally{
+      for(const animation of outgoing)animation.cancel();
+      astralNavigationPending=false;
+    }
+  });
 }
 function returnToContacts(){
   astralNavigate(()=>{
@@ -7434,15 +7454,41 @@ function ledgerEntryScheme(){
   }catch{}
   return astralSystemDark.matches?'dark':'light';
 }
+const astralSkinSchemeKey='ledger-astral-skin-scheme';
+const astralManualSchemeKey='ledger-astral-manual-scheme';
+let astralSchemeOverride,astralManualScheme=false;
+function astralSkinScheme(){
+  const system=astralSystemDark.matches?'dark':'light';
+  return astralManualScheme&&astralSchemeOverride?astralSchemeOverride:system;
+}
+function loadAstralSkinScheme(){
+  try{
+    const saved=localStorage.getItem(astralSkinSchemeKey);
+    astralSchemeOverride=saved==='light'||saved==='dark'?saved:undefined;
+    astralManualScheme=localStorage.getItem(astralManualSchemeKey)==='1';
+  }catch{}
+}
+loadAstralSkinScheme();
 function syncAstralScheme(){
   const root=document.documentElement;
-  if(state.skin==='astral')root.dataset.astralScheme=ledgerEntryScheme();
-  else delete root.dataset.astralScheme;
+  if(state.skin==='astral'){
+    const scheme=astralSkinScheme();
+    root.dataset.astralScheme=scheme;
+    const manual=$('astralSchemeManual'),toggle=$('astralNightSwitch');
+    if(manual)manual.checked=astralManualScheme;
+    if(toggle){
+      toggle.checked=scheme==='dark';
+      toggle.disabled=!astralManualScheme;
+    }
+  }else delete root.dataset.astralScheme;
 }
 astralSystemDark.addEventListener?.('change',syncAstralScheme);
 document.addEventListener('visibilitychange',syncAstralScheme);
 window.addEventListener('storage',event=>{
-  if(event.key==='ledger-mobile-splash-theme'||event.key===null)syncAstralScheme();
+  if(event.key===astralSkinSchemeKey||event.key===astralManualSchemeKey||event.key===null){
+    loadAstralSkinScheme();
+    syncAstralScheme();
+  }
 });
 function render(){
   document.body.dataset.nativeSelection=['home','chat'].includes(page)?'off':'on';
@@ -8047,6 +8093,22 @@ document.addEventListener('input',e=>{
 $('chatImage').addEventListener('cancel',()=>{chatImagePickerTarget=null;});
 document.addEventListener('change',async e=>{
   const t=e.target;
+  if(t.id==='astralSchemeManual'&&state.skin==='astral'){
+    if(t.checked&&!astralSchemeOverride)astralSchemeOverride=astralSkinScheme();
+    astralManualScheme=t.checked;
+    try{
+      if(astralSchemeOverride)localStorage.setItem(astralSkinSchemeKey,astralSchemeOverride);
+      localStorage.setItem(astralManualSchemeKey,astralManualScheme?'1':'0');
+    }catch{}
+    syncAstralScheme();
+    return;
+  }
+  if(t.id==='astralNightSwitch'&&state.skin==='astral'&&astralManualScheme){
+    astralSchemeOverride=t.checked?'dark':'light';
+    try{localStorage.setItem(astralSkinSchemeKey,astralSchemeOverride);}catch{}
+    syncAstralScheme();
+    return;
+  }
   if(t.hasAttribute('data-bill-category')&&t.value){
     t.closest('.bill-category-field').querySelector('[name="category"]').value=t.value;
     t.value='';

@@ -129,25 +129,16 @@
   }
   [data-skin="astral"] :is(button,summary,input[type="submit"],a,[role="button"],[role="tab"]):not(:disabled):active { opacity:.74; scale:.965; }
   [data-skin="astral"] .astral-launcher button:active .astral-tile { scale:.94; }
-  [data-skin="astral"] #view { view-transition-name:astral-screen; }
-  [data-skin="astral"] dialog:modal:not([data-astral-entry]) { view-transition-name:astral-dialog; }
-  [data-skin="astral"] dialog:modal:has(~ dialog:modal) { view-transition-name:none; }
-  [data-skin="astral"]::view-transition-old(astral-dialog) { animation:astral-out 135ms ease-in both; }
-  [data-skin="astral"]::view-transition-new(astral-dialog) { animation:astral-in 250ms cubic-bezier(.22,1,.36,1) 35ms both; }
-
-  [data-skin="astral"]::view-transition-old(astral-screen) { animation:astral-out 135ms ease-in both; }
-  [data-skin="astral"]::view-transition-new(astral-screen) { animation:astral-in 250ms cubic-bezier(.22,1,.36,1) 35ms both; }
-  [data-skin="astral"]::view-transition-old(root),
-  [data-skin="astral"]::view-transition-new(root) { animation-duration:220ms; }
-  [data-skin="astral"] #dialog {
+  [data-skin="astral"] #dialog:not(:has(>#homeOrb)) {
     transition:opacity .17s,translate .17s,display .17s allow-discrete,overlay .17s allow-discrete;
     opacity:0; translate:0 5px;
   }
-  [data-skin="astral"] #dialog[open] { opacity:1; translate:0 0; }
-  @starting-style { [data-skin="astral"] #dialog[open] { opacity:0; translate:0 5px; } }
-  @keyframes astral-out { to { opacity:0; transform:translateY(-4px); } }
-  @keyframes astral-in { from { opacity:0; transform:translateY(6px); } }
+  [data-skin="astral"] #dialog[open]:not(:has(>#homeOrb)) { opacity:1; translate:0 0; }
+  @starting-style {
+    [data-skin="astral"] #dialog[open]:not(:has(>#homeOrb)) { opacity:0; translate:0 5px; }
+  }
 }
+[data-skin="astral"] #homeOrb { z-index:120; }
 [data-skin="astral"] .astral-dashboard { display:grid; gap:16px; padding-top:16px; }
 [data-skin="astral"] .astral-cover {
   display:grid; grid-template-columns:minmax(0,1fr) minmax(130px,34%);
@@ -286,3 +277,19 @@
 [data-skin="astral"] .astral-widgets button {
   border-color:var(--astral-desktop-line); background:var(--astral-desktop-surface); box-shadow:none;
 }
+
+[data-skin="astral"] #orbQuickDialog .astral-orb-scheme {
+  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px 12px;
+  margin-top:14px; padding:8px 12px; border:1px solid var(--line); border-radius:10px;
+  background:var(--field);
+}
+[data-skin="astral"] .astral-orb-scheme .astral-orb-manual {
+  display:flex; align-items:center; gap:7px; min-height:36px; margin:0; color:var(--gold); font-size:.9rem;
+}
+[data-skin="astral"] .astral-orb-manual input {
+  width:16px; height:16px; margin:0; accent-color:var(--gold);
+}
+[data-skin="astral"] .astral-orb-scheme .mode-toggle:has(input:disabled) { opacity:.5; cursor:default; }
+[data-skin="astral"] .astral-orb-scheme .mode-toggle { min-height:36px; margin:0; }
+[data-skin="astral"] .astral-orb-scheme .mode-toggle input { inset-inline-start:calc(50% - 19px); }
+[data-skin="astral"] .astral-orb-scheme small { color:var(--muted); }
