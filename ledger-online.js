@@ -624,7 +624,12 @@ const ledgerOnline = (() => {
       if(!active(serial))return;
       screen('举报消息',messages.map(message=>managementCard('<strong>'+esc(message.name||'未知成员')+
         '</strong> <small>'+esc(message.created)+'</small><p style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(message.body)+'</p>')).join('')+
-        (messages.length?'':'<p>授权范围内的消息已不可用。</p>')+end,showManagementReports);
+        (messages.length?'':'<p>授权范围内的消息已不可用。</p>')+
+        managementCard('<form id="onlineResolveReport"><label>处理说明<textarea name="note" maxlength="240" required></textarea></label><button type="submit">标记已处理</button></form>')+end,showManagementReports);
+      form('onlineResolveReport',async({note},resolveSerial)=>{
+        await request('management/resolve-report',{id:report.id,note});
+        if(active(resolveSerial)){toast('举报已标记处理');await showManagementReports();}
+      });
     });
   }
   async function showManagementAudit(){
@@ -632,7 +637,7 @@ const ledgerOnline = (() => {
     try{
       const {entries}=await request('management/audit');if(!active(serial))return;
       screen('管理审计',entries.map(entry=>managementCard('<p>'+esc(entry.username)+' · '+
-        ({review:'查阅举报',account:'查询账号','account-list':'查看账号列表'}[entry.action]||'管理操作')+' · '+esc(managementTime(entry.created))+'</p>'+
+        ({review:'查阅举报',account:'查询账号','account-list':'查看账号列表','resolve-report':'处理举报'}[entry.action]||'管理操作')+' · '+esc(managementTime(entry.created))+'</p>'+
         (entry.reason?'<p>'+esc(entry.reason)+'</p>':'')+'<small>'+esc(entry.target)+'</small>')).join('')+
         (entries.length?'':'<p>暂无记录。</p>')+end,showManagement);
     }catch(error){if(active(serial))status(error.message);}
@@ -644,7 +649,7 @@ const ledgerOnline = (() => {
       const {report}=await request('review-report?room='+encodeURIComponent(current.id));
       if(!active(serial))return;
       const reportSerial=screen('举报会话',managementCard('<h3>'+esc(current.name)+'</h3>'+
-        (report?'<p>已授权查阅，授权到期 '+esc(managementTime(report.expires))+'。</p><button type="button" id="onlineRevokeReport">撤回查阅授权</button>':
+        (report?'<p>'+(report.handled?'管理员已处理。':'已授权查阅，授权到期 '+esc(managementTime(report.expires))+'。')+'</p><button type="button" id="onlineRevokeReport">撤回查阅授权</button>':
           '<p>提交即授权管理员为处理举报查阅当前最近最多 20 条文字消息，有效期 7 天，可随时撤回。图片和附件不在授权范围内。</p>'+
           '<form id="onlineConversationReport"><label>举报原因<textarea name="reason" maxlength="240" required></textarea></label><button type="submit">提交举报并授权</button></form>'))+end,back);
       if(!report){
