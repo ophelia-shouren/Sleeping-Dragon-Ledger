@@ -214,7 +214,15 @@
   [data-skin="astral"] .rose-directory > :last-child { grid-area:1 / 1; border-inline-end:0; padding-inline-end:0; }
   [data-skin="astral"] .astral-cover { grid-template-columns:minmax(0,1fr) 30%; gap:8px; }
   [data-skin="astral"] .astral-ledger-strip .card { padding-inline:6px; }
-  [data-skin="astral"] body.full-chat .chat-thread { padding:0 8px max(5px,env(safe-area-inset-bottom)); }
+  [data-skin="astral"] body.full-chat .chat-thread {
+    --chat-gap-top:8px;
+    --chat-gap-bottom:max(8px,env(safe-area-inset-bottom));
+    top:calc(var(--chat-viewport-top,0px) + var(--chat-gap-top));
+    inset-inline:max(8px,env(safe-area-inset-left)) max(8px,env(safe-area-inset-right));
+    height:calc(var(--chat-viewport,100dvh) - var(--chat-gap-top) - var(--chat-gap-bottom));
+    border-radius:12px;
+    padding:0 8px 5px;
+  }
 }
 
 [data-skin="astral"] body:not(.full-chat) > main:has(#view[data-page="home"]) {
