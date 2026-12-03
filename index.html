@@ -1599,7 +1599,7 @@ async function recoverStoryDrafts(){
   try{
     const drafts=await listStoryDrafts();
     const candidates=drafts.filter(x=>{
-      if(x.htmlCard)return false;
+      if(x.htmlCard||x.archiveImported)return false;
       const existing=state.stories.find(y=>y.id===x.id);
       return !existing||String(x.body||'').length>String(existing.body||'').length;
     });
@@ -7802,6 +7802,69 @@ function downloadArchive(includeKeys,snapshot=state){
   const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
   const a=document.createElement('a');a.href=url;a.download='sleeping-dragon-'+dateString()+(includeKeys?'-with-keys':'')+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),3000);
 }
+async function changeArchiveStoryBodies(articles,removed=[]){
+  const db=await storyDraftDB();
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction('drafts','readwrite'),store=tx.objectStore('drafts');
+    tx.oncomplete=()=>resolve();
+    tx.onabort=()=>reject(tx.error||new Error('IndexedDBWriteAborted'));
+    try{
+      for(const article of articles)store.put({...article,archiveImported:true,updatedAt:Date.now()});
+      for(const id of removed)store.delete(id);
+    }catch(error){tx.abort();reject(error);}
+  });
+}
+let archiveImporting=false;
+async function restoreArchive(data,skipStories=false){
+  if(archiveImporting)return;
+  if(threads.size||memoryJobs.size||mergeJobs.size||storyJob){
+    toast('请等当前回复、记忆或文章生成完成后再恢复存档。');
+    return;
+  }
+  if(deviceLocked)return;
+  archiveImporting=true;
+  let staged=[],published=false;
+  let start=state;
+  const retry=$('archiveImportRetry'),skip=$('archiveSkipImportStories');
+  if(retry)retry.disabled=true;
+  if(skip)skip.disabled=true;
+  try{
+    if(!skipStories&&data.stories.length){
+      if(data.stories.some(article=>!article.body.trim()))throw Error('备份中有文章缺少正文。');
+      await initializeStoryBodies();
+      if(deviceLocked)return;
+      start=state;
+      const ids=new Map(data.stories.map(article=>[article.id,crypto.randomUUID()]));
+      staged=data.stories.map(article=>({...article,id:ids.get(article.id),parent:ids.get(article.parent)||article.parent}));
+      await changeArchiveStoryBodies(staged);
+    }
+    if(deviceLocked)return;
+    if(state!==start||threads.size||memoryJobs.size||mergeJobs.size||storyJob)throw Error('当前存档发生变化，请重试。');
+    const stories=skipStories?state.stories:staged;
+    const categories=skipStories?{storyCategories:state.storyCategories,moonCategories:state.moonCategories}:{};
+    if(!commit({...data,...categories,stories}))throw Error('存档写入失败，请检查存储空间或权限。');
+    published=true;
+    if(!skipStories&&start.stories.length){
+      void changeArchiveStoryBodies([],start.stories.map(article=>article.id)).catch(error=>console.warn('旧文章正文清理失败',error));
+    }
+    if($('dialog').open)$('dialog').close();
+    replyErrors.clear();memoryErrors.clear();localRuns.clear();cardIdleDeadlines.clear();chatImages.clear();chatImageReads.clear();
+    chatImagePickerTarget=null;activeContact='';pendingShare='';render();
+    toast(skipStories?'存档已恢复，已保留本机番外。':'存档已恢复');
+  }catch(error){
+    const message=error?.name==='QuotaExceededError'?'浏览器存储配额不足。':error?.message||'番外正文写入失败。';
+    if(deviceLocked)return;
+    dialog('<h2>存档未恢复</h2><p class="notice" role="status">'+esc(message)+'</p><div class="row"><button type="button" id="archiveImportRetry">重试</button>'+
+      (data.stories.length&&!skipStories?'<button type="button" id="archiveSkipImportStories">不导入番外</button>':'')+'</div>');
+    $('archiveImportRetry').onclick=()=>void restoreArchive(data,skipStories);
+    if($('archiveSkipImportStories'))$('archiveSkipImportStories').onclick=()=>void restoreArchive(data,true);
+  }finally{
+    if(!published&&staged.length)void changeArchiveStoryBodies([],staged.map(article=>article.id)).catch(()=>{});
+    archiveImporting=false;
+    if(retry)retry.disabled=false;
+    if(skip)skip.disabled=false;
+  }
+}
 let cardAvatarTap;
 document.addEventListener('click',e=>{
   if(desktopSiteMenu.matches&&!document.body.classList.contains('full-chat')&&
@@ -8200,11 +8263,10 @@ document.addEventListener('change',async e=>{
       }
     }
     if(t.id==='archiveImport'&&t.files[0]){
-      if(threads.size||memoryJobs.size||mergeJobs.size)throw Error('请等当前回复完成后再恢复存档。');
-      const data=validate(JSON.parse(await t.files[0].text()));
-      if(threads.size||memoryJobs.size||mergeJobs.size)throw Error('请等当前回复完成后再恢复存档。');
-      if(confirm('用此备份替换当前账目、聊天和设置？')&&commit(data)){replyErrors.clear();memoryErrors.clear();localRuns.clear();cardIdleDeadlines.clear();chatImages.clear();chatImageReads.clear();chatImagePickerTarget=null;activeContact='';pendingShare='';render();toast('存档已恢复');}
+      const file=t.files[0];
       t.value='';
+      const data=validate(JSON.parse(await file.text()));
+      if(!deviceLocked&&confirm('用此备份替换当前账目、聊天、番外和设置？'))await restoreArchive(data);
     }
     if(t.hasAttribute('data-persona-file')&&t.files[0]){
       const form=t.form,card=await readPersona(t.files[0]);
