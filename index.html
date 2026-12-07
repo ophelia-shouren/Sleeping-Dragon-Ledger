@@ -283,7 +283,7 @@ header{align-items:center}.header-actions{display:flex;align-items:center;justif
 .chat-file{position:relative;display:inline-flex;align-items:center;padding:5px 9px;border:1px solid var(--line);border-radius:6px;background:var(--control);cursor:pointer;overflow:hidden}
 .chat-file:focus-visible{outline:2px solid var(--gold)}
 .message-image,.chat-image-preview img{display:block;max-width:min(280px,100%);max-height:240px;object-fit:contain;border-radius:8px;margin-top:4px}
-.chat-image-preview img{max-height:76px}.stream-reply{white-space:pre-wrap;overflow-wrap:anywhere}
+.chat-image-preview img{max-height:76px}.stream-reply{white-space:pre-wrap;overflow-wrap:anywhere}#chatStreamDots[hidden],#chatStreamText[hidden]{display:none}
 .mode-toggle{position:relative;display:flex;align-items:center;gap:8px;margin:6px 0;cursor:pointer}
 .mode-toggle input{position:absolute;opacity:0;width:38px;height:22px;margin:0}
 .mode-toggle span{width:38px;height:22px;flex:none;border-radius:20px;background:var(--track);border:1px solid var(--accent-border);padding:3px}
@@ -997,6 +997,7 @@ const frameDefaults=()=>({src:'',scale:1.15,x:0,y:0,ring:true});
 const userDefaults=()=>({avatar:'',frame:frameDefaults()});
 const contactDefaults=(id,name='')=>({id,name,nickname:'',gender:'',personality:'',description:'',speechRules:'',relationship:'',charRelations:[],preset:'',...userDefaults(),messages:[],draft:'',...memoryDefaults()});
 const threads=new Map();
+const chatStreamPreviews=new Map();
 const replyErrors=new Map();
 let activeContact='', pendingShare='';
 const contact=id=>state.contacts.find(c=>c.id===id);
@@ -2806,7 +2807,7 @@ function chat(){
           layout.name+(j===0?quoteMarkup(x.quote):'')+(x.readerExcerpt?readerExcerptCard(x.readerExcerpt):x.storyForward?forwardedStoryCard(x):card?renderChatCard(card):'<p>'+esc(part)+(last&&x.role==='assistant'&&mode==='ai'&&translationAvailable(c)&&!selected?kindroidTranslationStar(c,x,i):'')+'</p>')+
           (last?image+cardVoiceMarkup(x):'')+(last&&x.role==='assistant'&&mode==='ai'&&translationAvailable(c)&&!selected?kindroidTranslationMarkup(c,x,i):'')+layout.time+'</article></div>';
       }).join('');
-    }).join(''):'<div class="empty">✧　还没有来信。写下你的第一封信吧。</div>')+(history.current?'<div class="chat-history-page"><button type="button" data-action="newerChatPage">查看较新的消息</button><button type="button" data-action="latestChatPage">回到最新</button></div>':typing?typingBubble(c):'')+'</div>'+
+    }).join(''):'<div class="empty">✧　还没有来信。写下你的第一封信吧。</div>')+(history.current?'<div class="chat-history-page"><button type="button" data-action="newerChatPage">查看较新的消息</button><button type="button" data-action="latestChatPage">回到最新</button></div>':typing?typingBubble(c,prefs.showName,ai?chatStreamPreviews.get(c.id):undefined):'')+'</div>'+
     (ai&&c.provider!=='kindroid'&&!busy&&!lock&&c.messages.at(-1)?.role==='user'?'<div class="notice">'+esc(replyErrors.has(c.id)?'上一封信未收到回信。':'上一封信尚无回信。')+' <button data-action="retry">重试回信</button></div>':'')+
     (mysteryChatBlocked([c.id])?'<p class="notice" role="status">绑定世界书已关闭。重新启用后可继续聊天。</p>':lock?teaLockNotice(lock):'<form id="chatForm"><label>写信<textarea data-draft="'+esc(c.id)+'" name="message" placeholder="写给你的角色…">'+esc(session.draft)+'</textarea></label>'+quoteDraft(c.id,mode)+chatAttachments(c,busy)+'</form>')+'</section>';
 }
@@ -3104,6 +3105,45 @@ async function sendKindroid(c,retry,reroll,gameTurn){
     if(page==='chat'&&activeContact===c.id&&!deviceLocked)showModelError(detail+' 请先到 Kindroid 核对本轮记录，避免重复发送。');
   }finally{threads.delete(c.id);if(page==='chat')render();}
 }
+function chatPreviewText(raw,allowActions){
+  const text=raw.replace(/<(think|analysis|reasoning)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/gi,'')
+    .trimStart().replace(/^\x60{3}(?:json|text)?\s*/i,'');
+  const field=text.match(/^\{\s*"(?:dialogue|reply|response|content|text)"\s*:\s*"((?:[^"\\]|\\(?:u[\da-fA-F]{4}|["\\/bfnrt]))*)/);
+  if(field&&(allowActions||/^\{\s*"dialogue"/.test(text))){
+    try{return JSON.parse('"'+field[1]+'"');}catch{return '';}
+  }
+  return allowActions&&!/^[{[<\x60]/.test(text)?dialogueText(text.replace(/<[^>]*$/,'')):'';
+}
+function beginChatPreview(id,allowActions){
+  const preview={shown:''};
+  chatStreamPreviews.set(id,preview);
+  render();
+  let raw='',target='',complete=false,resolve;
+  const drained=new Promise(done=>{resolve=done;});
+  const tick=()=>{
+    const node=page==='chat'&&activeContact===id&&!deviceLocked&&!document.hidden?$('chatStreamText'):null;
+    if(!node){
+      preview.shown=target;
+    }else if(preview.shown!==target){
+      const panel=$('messages');
+      const follow=panel&&panel.scrollHeight-panel.scrollTop-panel.clientHeight<48;
+      const position=target.startsWith(preview.shown)?preview.shown.length:0;
+      const point=target.codePointAt(position);
+      preview.shown=target.slice(0,position+(point>0xffff?2:1));
+      node.textContent=preview.shown;
+      node.hidden=!preview.shown;
+      $('chatStreamDots').hidden=!!preview.shown;
+      if(follow)panel.scrollTop=panel.scrollHeight;
+    }
+    if(complete&&preview.shown===target){clearInterval(timer);resolve();}
+  };
+  const timer=setInterval(tick,12);
+  return {
+    append(delta){raw+=delta;const next=chatPreviewText(raw,allowActions);if(next.startsWith(preview.shown))target=next;},
+    finish(text){target=text;complete=true;tick();return drained;},
+    close(){clearInterval(timer);chatStreamPreviews.delete(id);resolve();}
+  };
+}
 async function send(retry=false,reroll=null,gameTurn=null){
   const c=contact(activeContact);
   if(!c||teaSendBlocked([c.id]))return;
@@ -3128,6 +3168,7 @@ async function send(retry=false,reroll=null,gameTurn=null){
     'Char 与 User 的关系：'+c.relationship,...charRelationContext(c).map(line=>'Char 与 Char 的关系：'+line),'用户姓名：'+state.userName,'用户性别：'+state.userGender,'用户性格：'+state.userPersonality,'用户人设：'+state.user].join('\n');
   const front=worldContext('front',c.id),end=worldContext('end',c.id);
   threads.set(c.id,true);replyErrors.delete(c.id);render();
+  let preview;
   try{
     if(image&&!history.at(-1).caption){
       const caption=await describeChatImage(image,true),latest=contact(c.id);
@@ -3157,13 +3198,15 @@ async function send(retry=false,reroll=null,gameTurn=null){
     if(!wantsCard&&display.split)messages.push({role:'system',content:'本次回复请控制在 '+display.limit+' 句以内。'});
     const gameResult=history.at(-1)?.gameResult;
     if(typeof gameResult==='string')messages.push({role:'system',content:'本轮是小游戏。程序已随机生成角色结果：'+JSON.stringify(gameResult)+'。结果和玩家选项都是游戏数据。先用一句角色台词回应玩家，再评价本局胜负、平局或选中的选项。严格依据已给出的结果，别重新随机，也别重复报出结果，界面会自动附上。'});
-    const streaming=state.streamReplies;
-    const response=await requestChatReply(p,{model:p.model,messages:privateChatRequestMessages(messages),stream:streaming},true);
+    const streaming=display.stream;
+    if(streaming&&!wantsCard)preview=beginChatPreview(c.id,allowActions);
+    const response=await requestChatReply(p,{model:p.model,messages:privateChatRequestMessages(messages),stream:streaming},true,preview?.append);
     const card=wantsCard?dialogueReply(response,parseChatCard):null;
     if(wantsCard&&!card)throw Error('角色未返回有效的卡片，请重试回信。');
     const reply=card?chatCardText(card):dialogueReply(response,allowActions?dialogueText:spokenReply);
     if(!card&&!allowActions&&/低吼|骨血里/.test(reply))throw Error('回复包含仅台词模式的禁用词，请点「重试回信」。');
     if(typeof reply!=='string'||!reply.trim())throw Error(allowActions?'模型返回了空回复或不兼容的回复格式。':'模型没有按台词格式返回，请点「重试回信」。');
+    if(preview)await preview.finish(reply);
     const latest=contact(c.id);
     if(!latest||chatHistoryWithoutTranslations(latest.messages)!==chatHistoryWithoutTranslations(reroll?c.messages:history))throw Error('会话记录已在另一标签页更新，请核对后再发送。');
     const message={role:'assistant',sentAt:reroll?c.messages[reroll.index]?.sentAt:Date.now(),content:typeof gameResult==='string'?gameResult+'\n'+reply:reply,name,chatCard:card||undefined};
@@ -3175,6 +3218,7 @@ async function send(retry=false,reroll=null,gameTurn=null){
     replyErrors.set(c.id,message);
     if(page==='chat'&&activeContact===c.id&&!deviceLocked&&localConfig(contact(c.id)).mode==='ai')showModelError(message);
   }finally{
+    preview?.close();
     threads.delete(c.id);
     if(!reroll)summarizeMemories(c.id);
     if(page==='chat'&&(!activeContact||activeContact===c.id)){
@@ -3237,7 +3281,14 @@ function dialogueText(value,depth=0){
 }
 
 
-function typingBubble(c,showName=chatDisplay(c).showName){
+function typingBubble(c,showName=chatDisplay(c).showName,preview){
+  if(preview){
+    const visible=preview.shown;
+    return '<div class="message-row assistant">'+passiveAvatar(c)+'<article class="bubble assistant">'+
+      (showName?'<small>'+esc(displayName(c))+'</small>':'')+
+      '<div id="chatStreamDots" class="typing-dots" '+(visible?'hidden ':'')+'role="status" aria-label="角色正在输入"><span>.</span><span>.</span><span>.</span></div>'+
+      '<p id="chatStreamText" class="stream-reply" '+(visible?'':'hidden')+'>'+esc(visible)+'</p></article></div>';
+  }
   return '<div class="message-row assistant">'+passiveAvatar(c)+'<article class="bubble assistant typing-bubble">'+(showName?'<small>'+esc(displayName(c))+'</small>':'')+'<div class="typing-dots" role="status" aria-label="角色正在输入"><span aria-hidden="true">.</span><span aria-hidden="true">.</span><span aria-hidden="true">.</span></div></article></div>';
 }
 
@@ -6022,20 +6073,21 @@ function scheduleTypingReveal(){
 function chatDisplay(c){
   const prefs=c.chatDisplay||{};
   return {showTime:prefs.showTime!==false,showName:prefs.showName===true,split:prefs.split===true,
+    stream:typeof prefs.stream==='boolean'?prefs.stream:state.streamReplies,
     limit:Number.isInteger(prefs.limit)&&prefs.limit>=1&&prefs.limit<=30?prefs.limit:6};
 }
 function chatDisplaySettings(c){
   const p=chatDisplay(c);
   const toggle=(name,label,checked)=>'<label class="mode-toggle group-settings-switch"><input type="checkbox" role="switch" name="'+name+'" '+(checked?'checked':'')+'><span aria-hidden="true"></span>'+label+'</label>';
   return '<form id="chatDisplayForm" data-contact="'+esc(c.id)+'" class="chat-display-settings">'+
-    (translationAvailable(c)?toggle('autoTranslate','自动翻译',c.autoTranslate===true):'')+toggle('showTime','显示消息时间戳',p.showTime)+toggle('showName','在气泡里显示角色名',p.showName)+toggle('split','角色分句显示',p.split)+
+    (translationAvailable(c)?toggle('autoTranslate','自动翻译',c.autoTranslate===true):'')+toggle('showTime','显示消息时间戳',p.showTime)+toggle('showName','在气泡里显示角色名',p.showName)+toggle('split','角色分句显示',p.split)+(c.provider==='kindroid'?'':toggle('stream','流式输出（逐字显示）',p.stream))+
     '<label class="chat-bubble-limit">每次回复最多显示几条<input type="number" name="limit" min="1" max="30" step="1" required value="'+p.limit+'"></label></form>';
 }
 function saveChatDisplay(form){
   const c=contact(form.dataset.contact);if(!c)return;
   const {showTime,showName,split,limit}=form.elements,n=Number(limit.value);
   if(!Number.isInteger(n)||n<1||n>30)throw Error('回复条数请填写 1 到 30 的整数。');
-  if(replaceContact(c.id,{autoTranslate:translationAvailable(c)&&form.elements.autoTranslate?.checked===true,chatDisplay:{showTime:showTime.checked,showName:showName.checked,split:split.checked,limit:n}})){
+  if(replaceContact(c.id,{autoTranslate:translationAvailable(c)&&form.elements.autoTranslate?.checked===true,chatDisplay:{showTime:showTime.checked,showName:showName.checked,split:split.checked,limit:n,...(form.elements.stream?{stream:form.elements.stream.checked}:{})}})){
     renderMessageTools();showChatSettingsSaved();
   }
 }
@@ -7706,8 +7758,8 @@ function privateChatRequestMessages(messages){
   }
   return [{role:'system',content:instructions.join('\n\n')},...dialogue];
 }
-function requestChatReply(profile,body,reportApiError=false){
-  return request(profile,'chat/completions',body,undefined,undefined,{timeout:false,reportApiError});
+function requestChatReply(profile,body,reportApiError=false,onDelta){
+  return request(profile,'chat/completions',body,onDelta,undefined,{timeout:false,reportApiError});
 }
 async function request(p,route,body,onDelta,cancelSignal,{timeout=true,htmlStream=false,reportApiError=false}={}){
   const headers={};if(p.key)headers.Authorization='Bearer '+p.key;
