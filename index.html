@@ -264,7 +264,7 @@ button.avatar-button:hover,button.avatar-button:focus-visible{border-color:var(-
 :root[data-skin="day"] .hero .crest-star{opacity:.48}
 .brand small{font-size:0.5625rem;letter-spacing:1.15px}
 .world-position{display:flex;align-items:center;gap:8px;font-size:0.8125rem}.world-position select{width:auto;margin:4px 0}
-#modelError{position:fixed;padding-right:54px}#modelError p{overflow-wrap:anywhere;white-space:pre-wrap}.error-close{position:absolute;top:9px;right:9px;width:38px;height:38px;padding:0;font-size:1.5625rem;line-height:1}
+#modelError{position:fixed;padding-right:54px}#modelError p{overflow-wrap:anywhere;white-space:pre-wrap}#modelError .model-raw-reply{font: .8rem/1.55 var(--ledger-font);white-space:pre-wrap;overflow-wrap:anywhere;max-height:min(34dvh,240px);overflow:auto;margin:6px 0 0;padding:8px;border:1px solid var(--line);border-radius:6px}.error-close{position:absolute;top:9px;right:9px;width:38px;height:38px;padding:0;font-size:1.5625rem;line-height:1}
 #deviceLock{width:min(430px,calc(100vw - 24px))}#deviceLock::backdrop{background:var(--bg)}#deviceLock h2{margin-bottom:14px}#lockStatus,#deviceStatus{margin-top:10px}
 #imageModelStatus select{display:block;margin-top:6px;max-width:380px}
 .chat-tools{display:grid;justify-items:center;gap:5px;flex:none}
@@ -3168,7 +3168,7 @@ async function send(retry=false,reroll=null,gameTurn=null){
     'Char 与 User 的关系：'+c.relationship,...charRelationContext(c).map(line=>'Char 与 Char 的关系：'+line),'用户姓名：'+state.userName,'用户性别：'+state.userGender,'用户性格：'+state.userPersonality,'用户人设：'+state.user].join('\n');
   const front=worldContext('front',c.id),end=worldContext('end',c.id);
   threads.set(c.id,true);replyErrors.delete(c.id);render();
-  let preview;
+  let preview,formatFailureResponse;
   try{
     if(image&&!history.at(-1).caption){
       const caption=await describeChatImage(image,true),latest=contact(c.id);
@@ -3202,10 +3202,16 @@ async function send(retry=false,reroll=null,gameTurn=null){
     if(streaming&&!wantsCard)preview=beginChatPreview(c.id,allowActions);
     const response=await requestChatReply(p,{model:p.model,messages:privateChatRequestMessages(messages),stream:streaming},true,preview?.append);
     const card=wantsCard?dialogueReply(response,parseChatCard):null;
-    if(wantsCard&&!card)throw Error('角色未返回有效的卡片，请重试回信。');
+    if(wantsCard&&!card){
+      formatFailureResponse=response;
+      throw Error('角色未返回有效的卡片，请重试回信。');
+    }
     const reply=card?chatCardText(card):dialogueReply(response,allowActions?dialogueText:spokenReply);
     if(!card&&!allowActions&&/低吼|骨血里/.test(reply))throw Error('回复包含仅台词模式的禁用词，请点「重试回信」。');
-    if(typeof reply!=='string'||!reply.trim())throw Error(allowActions?'模型返回了空回复或不兼容的回复格式。':'模型没有按台词格式返回，请点「重试回信」。');
+    if(typeof reply!=='string'||!reply.trim()){
+      formatFailureResponse=response;
+      throw Error(allowActions?'模型返回了空回复或不兼容的回复格式。':'模型没有按台词格式返回，请点「重试回信」。');
+    }
     if(preview)await preview.finish(reply);
     const latest=contact(c.id);
     if(!latest||chatHistoryWithoutTranslations(latest.messages)!==chatHistoryWithoutTranslations(reroll?c.messages:history))throw Error('会话记录已在另一标签页更新，请核对后再发送。');
@@ -3216,7 +3222,10 @@ async function send(retry=false,reroll=null,gameTurn=null){
   }catch(e){
     const message=e instanceof SyntaxError?'API 返回的内容无法解析。':e.message||'回信失败。';
     replyErrors.set(c.id,message);
-    if(page==='chat'&&activeContact===c.id&&!deviceLocked&&localConfig(contact(c.id)).mode==='ai')showModelError(message);
+    if(page==='chat'&&activeContact===c.id&&!deviceLocked&&localConfig(contact(c.id)).mode==='ai'){
+      const raw=formatFailureResponse==null?'':modelReplyContent(formatFailureResponse);
+      showModelError(message,typeof raw==='string'?raw:JSON.stringify(raw,null,2)??'');
+    }
   }finally{
     preview?.close();
     threads.delete(c.id);
@@ -3238,9 +3247,10 @@ function worldContext(position,roleId){
     (roleId===undefined?worldScope(x.group).mode==='all':worldGroupApplies(x.group,roleId)));
   return entries.length?'世界书\n'+entries.map(x=>'【'+[x.group,x.title].filter(Boolean).join(' / ')+'】\n'+x.content).join('\n\n'):'';
 }
-function showModelError(message){
+function showModelError(message,rawReply=''){
   const modal=$('modelError');
-  modal.innerHTML='<button class="error-close" type="button" aria-label="关闭报错">×</button><h2>模型请求失败</h2><p>'+esc(message)+'</p>';
+  modal.innerHTML='<button class="error-close" type="button" aria-label="关闭报错">×</button><h2>模型请求失败</h2><p>'+esc(message)+'</p>'+
+    (rawReply.trim()?'<small class="muted">模型回复原文</small><pre class="model-raw-reply" tabindex="0" aria-label="模型回复原文">'+esc(rawReply)+'</pre>':'');
   modal.querySelector('button').onclick=()=>modal.close();
   if(!modal.open)modal.showModal();
 }
@@ -3249,8 +3259,11 @@ function dialogueReply(response,parse=dialogueText){
     const detail=typeof response.error==='string'?response.error:response.error.message;
     throw Error(typeof detail==='string'?detail.slice(0,500):'模型返回了错误。');
   }
+  return parse(modelReplyContent(response));
+}
+function modelReplyContent(response){
   const choice=response?.choices?.[0];
-  return parse(choice?.message?.content??choice?.text??response?.output_text??response?.content??response?.output??response);
+  return choice?.message?.content??choice?.text??response?.output_text??response?.content??response?.output??response;
 }
 function dialogueText(value,depth=0){
   if(depth>8)return '';
