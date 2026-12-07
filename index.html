@@ -1648,11 +1648,11 @@ function exportStoryDraft(title,body){
   document.body.append(link);link.click();link.remove();
   setTimeout(()=>URL.revokeObjectURL(url),60000);
 }
-async function storeStory(x){
+async function storeStory(x,updateArchive=next=>next){
   await initializeStoryBodies();
   await writeStoryDraft(x);
   const stories=state.stories.some(y=>y.id===x.id)?state.stories.map(y=>y.id===x.id?x:y):[x,...state.stories];
-  if(!commit({...state,stories,storyCategories:storyCategories(x.htmlCard?[]:[storyCategoryKey(x.category)]).slice(1)}))throw Error('文章目录写入失败：浏览器存储配额或权限异常。');
+  if(!commit(updateArchive({...state,stories,storyCategories:storyCategories(x.htmlCard?[]:[storyCategoryKey(x.category)]).slice(1)})))throw Error('文章目录写入失败：浏览器存储配额或权限异常。');
 
 }
 function storyMemoryContext(people){
@@ -4031,9 +4031,12 @@ function renderTea(id,focusTurn){
   dialog('<section class="tea-room'+(x.bonus?' bonus-tea':'')+'" style="--tea-font-size:'+state.teaFont+'px" data-tea-room="'+esc(id)+'">'+teaHeader('data-tea-cancel="'+esc(id)+'"',busy?'‹ 暂时离开':'‹ 结束',x)+teaMeta(x,true)+
     '<div id="teaScroll" class="tea-scroll">'+(teaNarrative(x,!busy,rerollIndex,preview)||'<div class="tea-empty"><span aria-hidden="true">✧</span><h3>茶已沏好</h3><p>写下你说的话、做的事，或从旁观视角展开这一幕。</p></div>')+
     (rerollIndex===undefined?preview:'')+'</div>'+
-    '<form id="teaWriteForm" data-id="'+esc(id)+'">'+(teaRerolls.has(id)?'<p class="tea-status" role="status">正在重 roll 第 '+(teaRerolls.get(id)+1)+' 段…</p>':pending?'<p class="tea-status" role="status">'+(busy?'正在续写…':partial?'续写中断，以上为本次预览。可重新生成这一段。':'这一段尚未完成，可以重试。')+'</p>':
+    '<form id="teaWriteForm" data-id="'+esc(id)+'">'+(teaRerolls.has(id)?'<p class="tea-status" role="status">正在重 roll 第 '+(teaRerolls.get(id)+1)+' 段…</p>':pending?'<p class="tea-status" role="status">'+(busy?'正在续写…':partial?'续写中断，可重试或保存已收到的内容。':'这一段尚未完成，可以重试。')+'</p>':
     '<textarea name="cue" rows="3" maxlength="10000" aria-label="续写输入" placeholder="'+(x.bonus&&!x.includeUser?'写下剧情指令…':'以自己或旁观者的视角写下下一步…')+'" required>'+esc(x.draft||'')+'</textarea>')+
-    '<button class="primary" '+(busy?'disabled':'')+'>'+(busy?(teaRerolls.has(id)?'重 roll 中':'续写中'):pending?'重试续写':'继续茶叙')+'</button></form></section>',true);
+    '<button class="primary" '+(busy?'disabled':'')+'>'+(busy?(teaRerolls.has(id)?'重 roll 中':'续写中'):pending?'重试续写':'继续茶叙')+'</button>'+
+    (x.bonus&&!busy&&pending&&partial.trim()?'<button type="button" id="teaSavePartial">保存该段</button>':'')+
+    '</form></section>',true);
+  if($('teaSavePartial'))$('teaSavePartial').onclick=()=>void saveTeaPartial(id);
   $('dialog').querySelector('.tea-share').onclick=()=>openTeaExport(teaById(id));
   $('dialog').orbBack=()=>confirmTeaExit(id);
   const scroll=$('teaScroll');
@@ -4041,6 +4044,33 @@ function renderTea(id,focusTurn){
     focusTurn!==undefined?scroll.querySelector('[data-tea-turn="'+focusTurn+'"]'):null;
   if(target&&!target.hidden)target.scrollIntoView({block:'nearest'});
   else if(rerollIndex===undefined)scroll.scrollTop=scroll.scrollHeight;
+}
+async function saveTeaPartial(id){
+  const tea=teaById(id),body=teaPartial.get(id)?.trim();
+  if(!tea?.bonus||teaBusy.has(id)||tea.turns.at(-1)?.output!==''||!body)return;
+  teaBusy.add(id);
+  const form=$('teaWriteForm');
+  const buttons=[...(form?.querySelectorAll('button')||[])];
+  for(const button of buttons)button.disabled=true;
+  try{
+    const article={id:crypto.randomUUID(),title:'番外茶叙 · 第 '+tea.turns.length+' 段',body,category:'',
+      cast:tea.cast.slice(),castNames:tea.cast.map(contact).filter(Boolean).map(displayName),
+      styleNames:[tea.style].filter(Boolean),parent:'',partial:false};
+    await storeStory(article,next=>{
+      if(teaById(id)!==tea)throw Error('茶叙存档已变化，请重新打开。');
+      const turns=tea.turns.slice();
+      turns[turns.length-1]={...turns.at(-1),output:body};
+      return {...next,teaSessions:next.teaSessions.map(session=>session===tea?{...tea,turns}:session)};
+    });
+    teaPartial.delete(id);
+    toast('已保存为完整番外，可在余晖藏书阁查看。');
+  }catch(error){toast(error.message);}
+  finally{
+    teaBusy.delete(id);
+    const panel=$('dialog');
+    if(panel.open&&panel.querySelector('[data-tea-room]')?.dataset.teaRoom===id)renderTea(id);
+    else refreshStoryOrb();
+  }
 }
 function showTeaDelta(id,delta){
   const partial=(teaPartial.get(id)||'')+delta;
