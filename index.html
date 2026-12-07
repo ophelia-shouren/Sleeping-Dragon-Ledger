@@ -3105,14 +3105,22 @@ async function sendKindroid(c,retry,reroll,gameTurn){
     if(page==='chat'&&activeContact===c.id&&!deviceLocked)showModelError(detail+' 请先到 Kindroid 核对本轮记录，避免重复发送。');
   }finally{threads.delete(c.id);if(page==='chat')render();}
 }
+function stripChatReplyTimestamp(text){
+  return text.replace(/^(?:[ \t]*\[[ \t]*发送时间[ \t]+\d{4}\/\d{1,2}\/\d{1,2}[ \t]+\d{1,2}:\d{2}(?::\d{2})?[ \t]*\][ \t]*(?:\r?\n|$))+/,'');
+}
+function privateChatReply(value,allowActions){
+  const parse=allowActions?dialogueText:spokenReply;
+  return parse(typeof value==='string'?stripChatReplyTimestamp(value.trimStart()):value);
+}
 function chatPreviewText(raw,allowActions){
   const text=raw.replace(/<(think|analysis|reasoning)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/gi,'')
     .trimStart().replace(/^\x60{3}(?:json|text)?\s*/i,'');
-  const field=text.match(/^\{\s*"(?:dialogue|reply|response|content|text)"\s*:\s*"((?:[^"\\]|\\(?:u[\da-fA-F]{4}|["\\/bfnrt]))*)/);
-  if(field&&(allowActions||/^\{\s*"dialogue"/.test(text))){
+  const content=stripChatReplyTimestamp(text);
+  const field=content.match(/^\{\s*"(?:dialogue|reply|response|content|text)"\s*:\s*"((?:[^"\\]|\\(?:u[\da-fA-F]{4}|["\\/bfnrt]))*)/);
+  if(field&&(allowActions||/^\{\s*"dialogue"/.test(content))){
     try{return JSON.parse('"'+field[1]+'"');}catch{return '';}
   }
-  return allowActions&&!/^[{[<\x60]/.test(text)?dialogueText(text.replace(/<[^>]*$/,'')):'';
+  return allowActions&&!/^[{[<\x60]/.test(content)?dialogueText(content.replace(/<[^>]*$/,'')):'';
 }
 function beginChatPreview(id,allowActions){
   const preview={shown:''};
@@ -3206,7 +3214,7 @@ async function send(retry=false,reroll=null,gameTurn=null){
       formatFailureResponse=response;
       throw Error('角色未返回有效的卡片，请重试回信。');
     }
-    const reply=card?chatCardText(card):dialogueReply(response,allowActions?dialogueText:spokenReply);
+    const reply=card?chatCardText(card):dialogueReply(response,value=>privateChatReply(value,allowActions));
     if(!card&&!allowActions&&/低吼|骨血里/.test(reply))throw Error('回复包含仅台词模式的禁用词，请点「重试回信」。');
     if(typeof reply!=='string'||!reply.trim()){
       formatFailureResponse=response;
