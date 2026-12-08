@@ -1596,17 +1596,39 @@ async function listStoryDrafts(){
     request.onerror=()=>reject(request.error);
   });
 }
+const storyRecoveryKey='sleeping-dragon-story-recovery-dismissed';
+const hiddenStoryDrafts=new Set();
+let storyRecoveryRunning=false;
+function removeStoryDrafts(ids){
+  const keys=[...ids];
+  for(const id of keys)hiddenStoryDrafts.add(id);
+  void changeArchiveStoryBodies([],keys).catch(error=>console.warn('清理已删除文章备份失败',error));
+}
 async function recoverStoryDrafts(){
+  if(storyRecoveryRunning)return;
+  storyRecoveryRunning=true;
   try{
+    let dismissed=[];
+    try{
+      const saved=JSON.parse(localStorage.getItem(storyRecoveryKey)||'[]');
+      if(Array.isArray(saved))dismissed=saved;
+    }catch{}
+    const ignored=new Set(dismissed);
+    const fingerprint=x=>JSON.stringify([x.id,x.updatedAt??null,x.body.length]);
     const drafts=await listStoryDrafts();
     const candidates=drafts.filter(x=>{
-      if(x.htmlCard||x.archiveImported)return false;
+      if(x.htmlCard||x.archiveImported||hiddenStoryDrafts.has(x.id)||storyJob?.articleId===x.id||!x.body.trim()||ignored.has(fingerprint(x)))return false;
       const existing=state.stories.find(y=>y.id===x.id);
       return !existing||String(x.body||'').length>String(existing.body||'').length;
     });
     if(!candidates.length)return;
     const accepted=confirm('检测到 '+candidates.length+' 篇未完成文章的本地备份。是否恢复到余晖藏书阁？');
-    if(!accepted)return;
+    if(!accepted){
+      for(const draft of candidates)ignored.add(fingerprint(draft));
+      try{localStorage.setItem(storyRecoveryKey,JSON.stringify(drafts.map(fingerprint).filter(version=>ignored.has(version))));}
+      catch{for(const draft of candidates)hiddenStoryDrafts.add(draft.id);}
+      return;
+    }
     let restored=0;
     for(const draft of candidates){
       const existing=state.stories.find(x=>x.id===draft.id);
@@ -1616,6 +1638,7 @@ async function recoverStoryDrafts(){
     }
     if(restored)toast('已恢复 '+restored+' 篇文章');
   }catch(error){console.warn('读取文章恢复备份失败',storyStorageError(error));}
+  finally{storyRecoveryRunning=false;}
 }
 function storyStorageError(error){
   if(error?.name==='QuotaExceededError')return '浏览器存储配额不足';
@@ -1969,6 +1992,7 @@ async function storyAction(d){
       if(storyJob?.articleId===x.id){toast('请先停止生成，再删除这篇文章。');break;}
       if(confirm('确定删除《'+x.title+'》？删除后无法撤销。')&&
          commit({...state,stories:state.stories.filter(article=>article.id!==x.id),storyCategories:storyCategories().slice(1)})){
+        removeStoryDrafts([x.id]);
         storyLibrary(storyCategoryKey(x.category));toast('文章已删除。');
       }
       break;
@@ -2123,7 +2147,9 @@ async function submitStoryForm(form,submitter){
       if(deleting){
         if(!confirm('确定删除所选的 '+picked.length+' 篇文章？删除后无法撤销。'))break;
         const ids=new Set(picked.map(article=>article.id));
+        if(ids.has(storyJob?.articleId))throw Error('请先停止生成，再删除这篇文章。');
         if(commit({...state,stories:state.stories.filter(article=>!ids.has(article.id)),storyCategories:storyCategories().slice(1)})){
+          removeStoryDrafts(ids);
           storyLibrary(form.dataset.category);toast('已删除 '+picked.length+' 篇文章');
         }
         break;
