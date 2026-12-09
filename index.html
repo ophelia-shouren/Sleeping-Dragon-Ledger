@@ -7911,7 +7911,7 @@ async function archive(includeKeys){
       fallback.onclick=()=>{
         if(archiveExporting||deviceLocked)return;
         try{
-          downloadArchive(includeKeys,{...state,stories:[]});
+          downloadArchive(includeKeys,true);
           fallback.hidden=true;
           if(progress)progress.textContent='已下载不含番外的备份。';
         }catch{toast('备份未下载，请重试。');}
@@ -7923,7 +7923,13 @@ async function archive(includeKeys){
     if(progress?.textContent==='正在读取番外正文…')progress.textContent='';
   }
 }
-function downloadArchive(includeKeys,snapshot=state){
+function downloadArchive(includeKeys,skipStories=false){
+  const snapshot={...state,archiveStories:skipStories?'omitted':'included'};
+  if(skipStories){
+    snapshot.stories=[];
+    snapshot.storyCategories=[];
+    snapshot.moonCategories=[];
+  }
   const data=includeKeys?snapshot:{...snapshot,kindroid:{...snapshot.kindroid,key:''},imageApi:{...snapshot.imageApi,key:''},profiles:snapshot.profiles.map(x=>({...x,key:''}))};
   const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
   const a=document.createElement('a');a.href=url;a.download='sleeping-dragon-'+dateString()+(includeKeys?'-with-keys':'')+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),3000);
@@ -7939,6 +7945,12 @@ async function changeArchiveStoryBodies(articles,removed=[]){
       for(const id of removed)store.delete(id);
     }catch(error){tx.abort();reject(error);}
   });
+}
+function readArchiveBackup(raw){
+  const data=validate(raw);
+  // An empty list in a legacy backup cannot distinguish omission from an empty library.
+  const skipStories=raw.archiveStories==='omitted'||(!data.stories.length&&raw.archiveStories!=='included');
+  return {data,skipStories};
 }
 let archiveImporting=false;
 async function restoreArchive(data,skipStories=false){
@@ -7976,7 +7988,7 @@ async function restoreArchive(data,skipStories=false){
     if($('dialog').open)$('dialog').close();
     replyErrors.clear();memoryErrors.clear();localRuns.clear();cardIdleDeadlines.clear();chatImages.clear();chatImageReads.clear();
     chatImagePickerTarget=null;activeContact='';pendingShare='';render();
-    toast(skipStories?'存档已恢复，已保留本机番外。':'存档已恢复');
+    toast(skipStories?'存档已恢复，已保留本机番外、月匣卡片和分类。':'存档已恢复');
   }catch(error){
     const message=error?.name==='QuotaExceededError'?'浏览器存储配额不足。':error?.message||'番外正文写入失败。';
     if(deviceLocked)return;
@@ -8391,8 +8403,13 @@ document.addEventListener('change',async e=>{
     if(t.id==='archiveImport'&&t.files[0]){
       const file=t.files[0];
       t.value='';
-      const data=validate(JSON.parse(await file.text()));
-      if(!deviceLocked&&confirm('用此备份替换当前账目、聊天、番外和设置？'))await restoreArchive(data);
+      const {data,skipStories}=readArchiveBackup(JSON.parse(await file.text()));
+      const message=skipStories
+        ?'用此备份替换当前账目、聊天和设置？本机番外、月匣卡片和分类会保留。'
+        :data.stories.length
+          ?'用此备份替换当前账目、聊天、番外、月匣卡片和设置？'
+          :'此完整备份的番外和月匣为空。恢复会清空本机的番外、月匣卡片和分类，并替换其余存档。确定恢复？';
+      if(!deviceLocked&&confirm(message))await restoreArchive(data,skipStories);
     }
     if(t.hasAttribute('data-persona-file')&&t.files[0]){
       const form=t.form,card=await readPersona(t.files[0]);
