@@ -668,7 +668,7 @@ aside .brand{margin-bottom:0}
 .group-settings-header{position:sticky;top:0;z-index:2;display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:center;margin:0 0 14px;padding:8px 0;background:var(--bg)}
 .group-settings-header h2{margin:0;font-size:1.25rem;color:var(--ink)}
 .group-settings-header button{justify-self:start;min-height:44px;min-width:44px}
-.group-settings-header button:last-child{justify-self:end;color:var(--gold)}
+.group-settings-header button:last-child,.group-settings-header button[form="groupSettings"]{justify-self:end;color:var(--gold)}
 .group-settings-card{background:var(--panel);border:1px solid var(--line);border-radius:14px;min-width:0}
 .group-settings-block,.group-settings-edit{padding:14px}
 .group-settings-profile{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;padding:14px;cursor:pointer;list-style:none}
@@ -688,6 +688,7 @@ button.group-settings-person{padding:0;background:transparent;border:0}
 .group-settings-person b{display:grid;place-items:center;background:var(--control);border-radius:50%;color:var(--gold);font-size:1.35rem;font-weight:400}
 .group-settings-switch.mode-toggle{flex-direction:row-reverse;justify-content:space-between;padding:10px 0;margin:0;border-bottom:1px solid var(--line)}
 .group-settings-block p{margin:8px 0 0}
+#groupSaveStatus{grid-column:1/-1;margin:0}
 #groupSettingsPicker{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
 #groupSettingsPicker fieldset{margin:0 0 10px;padding:0;border:0;min-width:0}
 .group-settings-candidate{display:flex;align-items:center;gap:10px;padding:6px 0}
@@ -2665,8 +2666,8 @@ function editGroup(id){
   const g=groupById(id);
   if(groupJobs.has(id))return;
   const toggle=(name,label,checked)=>'<label class="mode-toggle group-settings-switch"><input type="checkbox" role="switch" name="'+name+'" '+(checked?'checked':'')+'><span aria-hidden="true"></span>'+label+'</label>';
-  dialog('<div class="group-settings-page'+(g?'':' group-create-page')+'"><header class="group-settings-header"><button type="button" '+(g?'data-group-open="'+esc(id)+'"':'data-action="close"')+' aria-label="返回">‹</button><h2>'+(g?'群聊设置':'新建群聊')+'</h2><button type="submit" form="groupSettings">保存</button></header>'+
-    '<form id="groupSettings" data-id="'+esc(id)+'"><details class="group-settings-card" '+(g?'':'open')+'><summary class="group-settings-profile"><span id="groupAvatarPreview">'+groupAvatar(g)+'</span><span><strong id="groupSettingsName">'+esc(g?.name||'设置群聊名称')+'</strong><small>编辑群聊名称与头像</small></span><span aria-hidden="true">›</span></summary>'+
+  dialog('<div class="group-settings-page'+(g?'':' group-create-page')+'"><header class="group-settings-header"><button type="button" '+(g?'data-group-open="'+esc(id)+'"':'data-action="close"')+' aria-label="返回">‹</button><h2>'+(g?'群聊设置':'新建群聊')+'</h2><button type="submit" form="groupSettings">保存</button><p id="groupSaveStatus" class="notice" role="alert" hidden></p></header>'+
+    '<form id="groupSettings" novalidate data-id="'+esc(id)+'"><details class="group-settings-card" '+(g?'':'open')+'><summary class="group-settings-profile"><span id="groupAvatarPreview">'+groupAvatar(g)+'</span><span><strong id="groupSettingsName">'+esc(g?.name||'设置群聊名称')+'</strong><small>编辑群聊名称与头像</small></span><span aria-hidden="true">›</span></summary>'+
     '<div class="group-settings-edit"><label>群聊名称<input name="name" required maxlength="80" value="'+esc(g?.name||'')+'"></label><div class="row"><label>更换群聊头像<input id="groupAvatarFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label><button type="button" data-action="removeGroupAvatar">移除头像</button></div></div></details>'+
     '<section class="group-settings-card group-settings-block"><div class="group-settings-section-head"><h3>群成员</h3><span id="groupSettingsCount" class="muted" aria-live="polite"></span></div><div id="groupSettingsMembers" class="group-settings-members"></div><div id="groupSettingsPicker" hidden></div></section>'+
     '<section class="group-settings-card group-settings-block"><h3>群聊同心圆</h3><p class="muted">'+(g?.shared?'每 100 条群消息独立总结，并按各角色可见范围同步到其同心圆。':'开启与私聊记忆互通后启用群聊总结。')+'</p><button type="button" data-shared-group-memory="'+esc(g?.id||'')+'">查看群聊记忆</button></section>'+'<section class="group-settings-card group-settings-block"><h3>聊天显示</h3>'+toggle('showTime','显示消息时间戳',g?.showTime!==false)+toggle('showName','在气泡里显示角色名',g?.showName!==false)+toggle('split','角色分句显示',g?.split===true)+'</section>'+
@@ -2679,21 +2680,38 @@ function editGroup(id){
     $('groupSettingsName').textContent=name||'设置群聊名称';
     if(!form.avatarDraft)$('groupAvatarPreview').innerHTML=groupAvatar({name});
   };
-  form.elements.name.oninvalid=()=>{form.elements.name.closest('details').open=true;};
   $('dialog').orbBack=g?()=>openGroup(id):null;
   renderGroupSettingsMembers(form);
 }
+function selectedGroupMembers(form){
+  const picker=$('groupSettingsPicker');
+  if(picker.hidden)return form.memberDraft;
+  const choices=new Set([...picker.querySelectorAll('input:checked')].map(input=>input.value));
+  return picker.dataset.mode==='remove'?form.memberDraft.filter(id=>!choices.has(id)):[...new Set([...form.memberDraft,...choices])];
+}
+function groupSaveStatus(message){
+  const status=$('groupSaveStatus');
+  status.textContent=message;status.hidden=!message;
+}
 function saveGroupSettings(form){
-  if($('groupAvatarFile').dataset.loading)throw Error('头像正在处理，请稍候。');
+  groupSaveStatus('');
+  if($('groupAvatarFile').dataset.loading){groupSaveStatus('群头像正在处理，请稍候。');return;}
   const data=new FormData(form),id=form.dataset.id,old=groupById(id);
-  const members=[...new Set(data.getAll('member').filter(roleId=>contact(roleId)))];
+  const members=selectedGroupMembers(form).filter(roleId=>contact(roleId));
   const name=String(data.get('name')||'').trim();
-  if(!name||members.length<2)throw Error('请填写群聊名称，并选择至少两位角色。');
-  if(groupJobs.has(id))return;
+  if(!name){
+    groupSaveStatus('请填写群聊名称。');
+    form.elements.name.closest('details').open=true;
+    form.elements.name.focus();
+    return;
+  }
+  if(members.length<2){groupSaveStatus('请至少选择两位角色。');return;}
+  if(groupJobs.has(id)){groupSaveStatus('群聊正在生成回复，请稍候再保存。');return;}
   const group={id:id||crypto.randomUUID(),messages:[],pending:[],...old,name,members,avatar:form.avatarDraft||'',shared:data.has('shared'),showTime:data.has('showTime'),showName:data.has('showName'),split:data.has('split')};
   if(old)group.messages=old.messages.map(m=>m.audience?m:{...m,audience:old.members});
   group.pending=group.pending.filter(roleId=>members.includes(roleId));
   if(commit({...state,groups:old?state.groups.map(g=>g.id===id?group:g):[...state.groups,group]})){render();openGroup(group.id);showChatSettingsSaved();}
+  else groupSaveStatus('群聊未保存，请检查浏览器存储空间或权限后重试。');
 }
 function openGroupGames(id){
   const g=groupById(id);
@@ -8737,8 +8755,7 @@ document.addEventListener('click',e=>{
       $('groupSettingsPicker').hidden=true;break;
     case 'groupPickerDone':{
       const form=$('groupSettings'),picker=$('groupSettingsPicker');
-      const choices=[...picker.querySelectorAll('input:checked')].map(input=>input.value);
-      form.memberDraft=picker.dataset.mode==='remove'?form.memberDraft.filter(id=>!choices.includes(id)):[...new Set([...form.memberDraft,...choices])];
+      form.memberDraft=selectedGroupMembers(form);
       picker.hidden=true;
       renderGroupSettingsMembers(form);
       break;
