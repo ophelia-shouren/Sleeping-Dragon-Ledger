@@ -3686,7 +3686,7 @@ async function imageFile(file,target,form){
   if(typeof createImageBitmap==='function'){
     const bitmap=await createImageBitmap(file).catch(()=>null);
     if(bitmap){
-      try{return await prepareLookImage(bitmap,frame,form);}
+      try{return await prepareLookImage(bitmap,frame,form,file);}
       finally{bitmap.close();}
     }
   }
@@ -3698,13 +3698,33 @@ async function imageFile(file,target,form){
       image.onerror=()=>reject(Error('无法读取这张图片，请试试 JPG、PNG 或 WebP 格式。'));
       image.src=src;
     });
-    return await prepareLookImage(image,frame,form);
+    return await prepareLookImage(image,frame,form,file);
   }finally{URL.revokeObjectURL(src);}
 }
-async function prepareLookImage(image,frame,form){
+async function originalAvatarData(file){
+  const header=new Uint8Array(await file.slice(0,12).arrayBuffer());
+  const ascii=(start,end)=>String.fromCharCode(...header.subarray(start,end));
+  const mime=header[0]===255&&header[1]===216&&header[2]===255?'image/jpeg':
+    ascii(0,4)==='RIFF'&&ascii(8,12)==='WEBP'?'image/webp':
+    ascii(0,6)==='GIF87a'||ascii(0,6)==='GIF89a'?'image/gif':
+    [137,80,78,71,13,10,26,10].every((byte,i)=>header[i]===byte)?'image/png':'';
+  if(!mime)return '';
+  return new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(reader.result);
+    reader.onerror=()=>reject(Error('无法读取原始头像文件。'));
+    reader.readAsDataURL(file.slice(0,file.size,mime));
+  });
+}
+async function prepareLookImage(image,frame,form,file){
   if(frame)return renderLookImage(image,true);
   if(!form.isConnected||!$('dialog').open)return null;
-  const crop=image.width===image.height?{x:0,y:0,size:image.width}:await selectAvatarCrop(image);
+  const square=image.width===image.height;
+  if(square){
+    const original=await originalAvatarData(file);
+    if(original)return original;
+  }
+  const crop=square?{x:0,y:0,size:image.width}:await selectAvatarCrop(image);
   if(!crop)return null;
   const canvas=document.createElement('canvas');
   canvas.width=canvas.height=crop.size;
@@ -7402,7 +7422,10 @@ function commit(next){
   try{
     if(next.bills!==state.bills)next=withBillReplies(next);
     localStorage.setItem(key,JSON.stringify(storyBodiesReady?storyIndexOnly(next):next));
-  }catch{toast('存档写入失败，请检查浏览器存储空间或权限。');return false;}
+  }catch(error){
+    toast(error?.name==='QuotaExceededError'?'浏览器的存档空间已满，本次修改未保存。':'存档写入失败，请检查浏览器存储空间或权限。');
+    return false;
+  }
   state=next;
   storageError='';
   clearTimeout(draftSaveTimer);
