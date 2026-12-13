@@ -3654,7 +3654,7 @@ function openLook(id,returnCard=''){
   dialog('<h2>'+esc(person.nickname||person.name||'角色')+'的头像与头像框</h2><form id="lookForm" data-id="'+esc(id)+'" data-return-card="'+esc(returnCard)+'">'+
     '<div class="avatar-preview" id="lookPreview">'+avatarMarkup(person)+'</div><div class="fields">'+
     '<div><h3>圆形头像</h3><label>从相册选择头像<input type="file" name="avatarFile" accept="image/*"></label><p class="muted" id="avatarFileStatus" role="status" hidden></p><label>头像图片 URL<input name="avatarUrl" type="url" placeholder="https://…" value="'+esc(person.avatar.startsWith('https:')?person.avatar:'')+'"></label><button type="button" data-clear-look="avatar">移除头像</button></div>'+
-    '<div><h3>透明头像框</h3><label>上传头像框 PNG / PSD<input type="file" name="frameFile" accept=".png,.psd,image/png,image/vnd.adobe.photoshop"></label><label>头像框图片 URL<input name="frameUrl" type="url" placeholder="https://…" value="'+esc(f.src.startsWith('https:')?f.src:'')+'"></label>'+
+    '<div><h3>透明头像框</h3><label>从相册选择头像框<input type="file" name="frameFile" accept="image/*,.psd,image/vnd.adobe.photoshop"></label><p class="muted" id="frameFileStatus" role="status" hidden></p><label>头像框图片 URL<input name="frameUrl" type="url" placeholder="https://…" value="'+esc(f.src.startsWith('https:')?f.src:'')+'"></label>'+
     (existing.length?'<label>使用已上传的框<select name="existing"><option value="">选择已有头像框</option>'+existing.map((_,i)=>'<option value="'+i+'">头像框 '+(i+1)+'</option>').join('')+'</select></label>':'')+
     '<button type="button" data-clear-look="frame">移除头像框</button></div></div>'+
     '<div class="fields look-sliders">'+[['缩放','scale',.65,2,.01],['水平偏移','x',-50,50,1],['垂直偏移','y',-50,50,1]].map(([label,k,min,max,step])=>'<label>'+label+'<input type="range" name="'+k+'" min="'+min+'" max="'+max+'" step="'+step+'" value="'+f[k]+'"></label>').join('')+
@@ -3679,14 +3679,13 @@ function updateLookUrl(form,target,value){
 }
 async function imageFile(file,target,form){
   if(file.size>15_000_000)throw Error('头像或头像框文件最多 15 MB。');
-  const ext=file.name.split('.').pop().toLowerCase();
-  const frame=target==='frame';
-  if(frame&&ext!=='psd'&&ext!=='png'&&file.type!=='image/png')throw Error('请选择 PNG 或 PSD 头像框。');
-  if(frame&&ext==='psd')return renderLookImage(await psdComposite(file),true);
+  const frame=target==='frame',mime=await lookFileType(file);
+  if(frame&&mime==='image/vnd.adobe.photoshop')return renderFrameImage(await psdComposite(file));
+  if(frame&&!['image/png','image/webp'].includes(mime))throw Error('请选择 PNG、WebP 或 PSD 头像框。');
   if(typeof createImageBitmap==='function'){
     const bitmap=await createImageBitmap(file).catch(()=>null);
     if(bitmap){
-      try{return await prepareLookImage(bitmap,frame,form,file);}
+      try{return await prepareLookImage(bitmap,frame,form,file,mime);}
       finally{bitmap.close();}
     }
   }
@@ -3698,17 +3697,19 @@ async function imageFile(file,target,form){
       image.onerror=()=>reject(Error('无法读取这张图片，请试试 JPG、PNG 或 WebP 格式。'));
       image.src=src;
     });
-    return await prepareLookImage(image,frame,form,file);
+    return await prepareLookImage(image,frame,form,file,mime);
   }finally{URL.revokeObjectURL(src);}
 }
-async function originalAvatarData(file){
+async function lookFileType(file){
   const header=new Uint8Array(await file.slice(0,12).arrayBuffer());
   const ascii=(start,end)=>String.fromCharCode(...header.subarray(start,end));
-  const mime=header[0]===255&&header[1]===216&&header[2]===255?'image/jpeg':
+  return ascii(0,4)==='8BPS'?'image/vnd.adobe.photoshop':header[0]===255&&header[1]===216&&header[2]===255?'image/jpeg':
     ascii(0,4)==='RIFF'&&ascii(8,12)==='WEBP'?'image/webp':
     ascii(0,6)==='GIF87a'||ascii(0,6)==='GIF89a'?'image/gif':
     [137,80,78,71,13,10,26,10].every((byte,i)=>header[i]===byte)?'image/png':'';
-  if(!mime)return '';
+}
+function originalLookData(file,mime){
+  if(!mime||mime==='image/vnd.adobe.photoshop')return Promise.resolve('');
   return new Promise((resolve,reject)=>{
     const reader=new FileReader();
     reader.onload=()=>resolve(reader.result);
@@ -3716,12 +3717,18 @@ async function originalAvatarData(file){
     reader.readAsDataURL(file.slice(0,file.size,mime));
   });
 }
-async function prepareLookImage(image,frame,form,file){
-  if(frame)return renderLookImage(image,true);
+async function prepareLookImage(image,frame,form,file,mime){
+  if(frame){
+    const original=await originalLookData(file,mime);
+    // Use the original when the legacy 480 px PNG would take more storage.
+    if(Math.max(image.width,image.height)<=480)return original;
+    const preview=renderFrameImage(image);
+    return original.length<=preview.length||preview==='data:,'?original:preview;
+  }
   if(!form.isConnected||!$('dialog').open)return null;
   const square=image.width===image.height;
   if(square){
-    const original=await originalAvatarData(file);
+    const original=await originalLookData(file,mime);
     if(original)return original;
   }
   const crop=square?{x:0,y:0,size:image.width}:await selectAvatarCrop(image);
@@ -3795,12 +3802,12 @@ function selectAvatarCrop(image){
     panel.showModal();
   });
 }
-function renderLookImage(image,frame){
+function renderFrameImage(image){
   const factor=Math.min(1,480/Math.max(image.width,image.height));
   const canvas=document.createElement('canvas');
   canvas.width=Math.max(1,Math.round(image.width*factor));canvas.height=Math.max(1,Math.round(image.height*factor));
   canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);
-  return canvas.toDataURL(frame?'image/png':'image/webp',.88);
+  return canvas.toDataURL('image/png');
 }
 async function psdComposite(file){
   const buffer=await file.arrayBuffer(),v=new DataView(buffer),bytes=new Uint8Array(buffer);
@@ -8817,14 +8824,14 @@ document.addEventListener('change',async e=>{
       if(t.type==='file'&&t.files[0]){
         const target=t.name.replace('File',''),submit=form.querySelector('[type=submit],button.primary');
         form.look.loading=(form.look.loading||0)+1;submit.disabled=true;
-        const file=t.files[0],status=target==='avatar'?$('avatarFileStatus'):null;
+        const file=t.files[0],status=$(target+'FileStatus'),label=target==='avatar'?'头像':'头像框';
         if(status){status.hidden=false;status.textContent='正在读取相册图片…';}
         try{
           const src=await imageFile(file,target,form);
           if(!src){if(t.files[0]===file){t.value='';if(status)status.hidden=true;}return;}
           if(form.isConnected&&$('dialog').open&&t.files[0]===file){
             form.look[target]=src;form.elements[target+'Url'].value='';refreshLook(form);
-            if(status)status.textContent='头像预览已更新，保存后生效。';
+            if(status)status.textContent=label+'预览已更新，保存后生效。';
           }
         }catch(error){
           if(t.files[0]!==file)return;
