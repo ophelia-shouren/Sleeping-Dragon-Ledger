@@ -1020,7 +1020,100 @@ function appearance(id){return id==='user'?{...state.userLook,name:state.userNam
 function saveAppearance(id,patch){
   return id==='user'?commit({...state,userLook:{...state.userLook,...patch}}):!!contact(id)&&replaceContact(id,patch);
 }
+const appearanceDBName='sleeping-dragon-appearance-v1';
+const appearancePrefix='ledger-look:';
+const appearanceReferences=new Map(),appearanceImages=new Map();
+const inlineAppearance=source=>typeof source==='string'&&/^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(source);
+function mapArchiveAppearance(archive,map){
+  const look=person=>person&&typeof person==='object'&&person.frame
+    ?{...person,avatar:map(person.avatar),frame:{...person.frame,src:map(person.frame.src)}}:person;
+  return {...archive,userLook:look(archive.userLook),contacts:archive.contacts.map(look),
+    userPresets:archive.userPresets.map(p=>({...p,look:look(p.look)}))};
+}
+function openAppearanceDB(){
+  return new Promise((resolve,reject)=>{
+    const request=indexedDB.open(appearanceDBName,1);
+    request.onupgradeneeded=()=>request.result.createObjectStore('images');
+    request.onsuccess=()=>resolve(request.result);
+    request.onerror=()=>reject(request.error);
+  });
+}
+async function appearanceTransaction(mode,run){
+  const db=await openAppearanceDB();
+  try{
+    return await new Promise((resolve,reject)=>{
+      const tx=db.transaction('images',mode);
+      tx.oncomplete=()=>resolve();
+      tx.onabort=()=>reject(tx.error||Error('图片存储已中断。'));
+      run(tx.objectStore('images'));
+    });
+  }finally{db.close();}
+}
+async function stageArchiveAppearance(archive,patch){
+  const sources=new Set();
+  const collect=source=>{if(inlineAppearance(source)&&!appearanceReferences.has(source))sources.add(source);};
+  mapArchiveAppearance(archive,collect);
+  if(patch){collect(patch.avatar);collect(patch.frame.src);}
+  if(!sources.size)return;
+  const entries=await Promise.all([...sources].map(async source=>{
+    const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(source));
+    const id=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
+    return [appearancePrefix+id,source];
+  }));
+  await appearanceTransaction('readwrite',store=>{
+    for(const [ref,source] of entries)store.put(source,ref);
+  });
+  for(const [ref,source] of entries){appearanceReferences.set(source,ref);appearanceImages.set(ref,source);}
+}
+async function readArchiveAppearance(archive){
+  const refs=new Set(),found=new Map();
+  mapArchiveAppearance(archive,source=>{
+    if(typeof source==='string'&&source.startsWith(appearancePrefix)&&!appearanceImages.has(source))refs.add(source);
+  });
+  if(refs.size)await appearanceTransaction('readonly',store=>{
+    for(const ref of refs){
+      const request=store.get(ref);
+      request.onsuccess=()=>{if(inlineAppearance(request.result))found.set(ref,request.result);};
+    }
+  });
+  for(const [ref,source] of found){appearanceReferences.set(source,ref);appearanceImages.set(ref,source);}
+}
+function portableAppearance(source){
+  if(typeof source!=='string'||!source.startsWith(appearancePrefix))return source;
+  const image=appearanceImages.get(source);
+  if(!image)throw Error('有头像或头像框无法读取，备份未导出。');
+  return image;
+}
+function initializeArchiveAppearance(){
+  return readArchiveAppearance(state).then(()=>{
+    if(archiveResetting||!appearanceImages.size)return;
+    state=mapArchiveAppearance(state,source=>appearanceImages.get(source)||source);
+    if(!deviceLocked){
+      render();
+      const form=$('lookForm');
+      if(form&&$('dialog').open)refreshLook(form);
+    }
+  }).catch(()=>toast('本机头像图片读取失败，请刷新后重试。'));
+}
+async function saveAppearanceForm(form){
+  if(form.look.loading||form.look.saving)return;
+  const patch=lookValues(form),id=form.dataset.id,button=form.querySelector('button.primary'),start=state;
+  form.look.saving=true;button.disabled=true;
+  try{
+    await stageArchiveAppearance(start,patch);
+    if(!form.isConnected||!$('dialog').open||deviceLocked||archiveResetting)return;
+    if(saveAppearance(id,patch)){
+      const back=form.dataset.returnCard;render();
+      if(back)openCard(back);else $('dialog').close();
+      toast('头像设置已保存');
+    }
+  }catch(error){
+    if(form.isConnected&&$('dialog').open&&!deviceLocked)
+      toast(error?.name==='QuotaExceededError'?'图片存储空间已满，本次修改未保存。':'头像图片写入失败，原有头像设置已保留。');
+  }finally{form.look.saving=false;button.disabled=!!form.look.loading;}
+}
 function safePicture(src){
+  src=appearanceImages.get(src)||src;
   if(/^data:image\/(?:png|jpeg|webp|gif);base64,[a-z0-9+/=]+$/i.test(src))return src;
   try{const u=new URL(src);if(u.protocol==='https:'&&!u.username&&!u.password)return u.href;}catch{}
   return '';
@@ -7428,7 +7521,8 @@ function commit(next){
   if(archiveResetting)return false;
   try{
     if(next.bills!==state.bills)next=withBillReplies(next);
-    localStorage.setItem(key,JSON.stringify(storyBodiesReady?storyIndexOnly(next):next));
+    const archive=storyBodiesReady?storyIndexOnly(next):next;
+    localStorage.setItem(key,JSON.stringify(appearanceReferences.size?mapArchiveAppearance(archive,source=>appearanceReferences.get(source)||source):archive));
   }catch(error){
     toast(error?.name==='QuotaExceededError'?'浏览器的存档空间已满，本次修改未保存。':'存档写入失败，请检查浏览器存储空间或权限。');
     return false;
@@ -7955,7 +8049,7 @@ function confirmArchiveFormat(){
   if(deviceLocked||page!=='backup')return;
   dialog('<h2>确认格式化存档？</h2><p>这会清除当前设备的账单、余额、私聊、群聊、人设、世界书、茶叙、番外及 API 配置。设备锁单独管理。</p><p class="notice">格式化后无法撤销。已有备份可重新导入。</p><form id="archiveFormatForm"><div class="row"><button type="button" autofocus data-action="close">取消</button><button type="submit" class="archive-danger">确认格式化</button></div></form>');
 }
-function formatArchive(){
+async function formatArchive(){
   if(deviceLocked||page!=='backup'||archiveResetting)return;
   archiveResetting=true;
   clearTimeout(draftSaveTimer);draftSaveTimer=undefined;
@@ -7968,6 +8062,13 @@ function formatArchive(){
     localStorage.removeItem(key);
   }
   catch{archiveResetting=false;toast('清除存档失败，请检查存储权限。');return;}
+  try{
+    await new Promise((resolve,reject)=>{
+      const request=indexedDB.deleteDatabase(appearanceDBName);
+      request.onsuccess=resolve;
+      request.onerror=()=>reject(request.error);
+    });
+  }catch(error){console.warn('清除头像图片存储失败',error);}
   location.reload();
 }
 const astralSystemDark=matchMedia('(prefers-color-scheme: dark)');
@@ -8293,7 +8394,7 @@ async function archive(includeKeys){
     if(state.stories.some(article=>typeof article.body!=='string'||!article.body.trim())){
       throw Error('有文章正文无法读取，请在余晖藏书阁确认后重试。');
     }
-    downloadArchive(includeKeys);
+    await downloadArchive(includeKeys);
     if(progress)progress.textContent='';
   }catch(error){
     const message='备份未下载：'+(error?.message?.startsWith('有文章')?error.message:'读取或导出失败，请重试。');
@@ -8301,10 +8402,10 @@ async function archive(includeKeys){
     toast(message);
     if(fallback&&state.stories.length){
       fallback.hidden=false;
-      fallback.onclick=()=>{
+      fallback.onclick=async()=>{
         if(archiveExporting||deviceLocked)return;
         try{
-          downloadArchive(includeKeys,true);
+          await downloadArchive(includeKeys,true);
           fallback.hidden=true;
           if(progress)progress.textContent='已下载不含番外的备份。';
         }catch{toast('备份未下载，请重试。');}
@@ -8316,8 +8417,11 @@ async function archive(includeKeys){
     if(progress?.textContent==='正在读取番外正文…')progress.textContent='';
   }
 }
-function downloadArchive(includeKeys,skipStories=false){
-  const snapshot={...state,archiveStories:skipStories?'omitted':'included'};
+async function downloadArchive(includeKeys,skipStories=false){
+  const current=state;
+  await readArchiveAppearance(current);
+  if(deviceLocked)return;
+  const snapshot={...mapArchiveAppearance(current,portableAppearance),archiveStories:skipStories?'omitted':'included'};
   if(skipStories){
     snapshot.stories=[];
     snapshot.storyCategories=[];
@@ -8360,6 +8464,10 @@ async function restoreArchive(data,skipStories=false){
   if(retry)retry.disabled=true;
   if(skip)skip.disabled=true;
   try{
+    await readArchiveAppearance(data);
+    data=mapArchiveAppearance(data,portableAppearance);
+    await stageArchiveAppearance(data);
+    if(state!==start)throw Error('当前存档发生变化，请重试。');
     if(!skipStories&&data.stories.length){
       if(data.stories.some(article=>!article.body.trim()))throw Error('备份中有文章缺少正文。');
       await initializeStoryBodies();
@@ -8892,11 +9000,7 @@ document.addEventListener('submit',e=>{
         const url=f.elements[key].value.trim();
         if(url&&!safePicture(url).startsWith('https:'))throw Error('请填写有效的 HTTPS 图片地址。');
       }
-      if(saveAppearance(f.dataset.id,lookValues(f))){
-        const back=f.dataset.returnCard;render();
-        if(back)openCard(back);else $('dialog').close();
-        toast('头像设置已保存');
-      }
+      void saveAppearanceForm(f);
     }
     if(f.id==='astralTitleForm'&&state.skin==='astral'){
       const title=f.elements.title.value.trim();
@@ -9004,6 +9108,7 @@ $('dialog').addEventListener('close',()=>{
   resetIdleTimer();
 });
 render();
+void initializeArchiveAppearance();
 
 function billImageData(file){
   if(!file||!['image/jpeg','image/png','image/webp','image/gif'].includes(file.type))
