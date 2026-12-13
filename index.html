@@ -45,7 +45,7 @@ function applyLedgerTextScale(value){
 let ledgerTextScale=100;
 try{ledgerTextScale=applyLedgerTextScale(localStorage.getItem(ledgerTextScaleKey));}catch{}
 </script>
-<script src="./ledger-online.js?v=online-resolve-report-20261202"></script>
+<script src="./ledger-online.js?v=conversation-pins"></script>
 <script src="./native-selection-guard.js?v=20261118"></script>
 <link rel="stylesheet" href="./ledger-suggestions.css?v=select-20261120">
 <script defer src="./ledger-suggestions.js?v=select-20261120"></script>
@@ -250,6 +250,14 @@ button.avatar-button:hover,button.avatar-button:focus-visible{border-color:var(-
 .star-button{color:var(--gold);font-size:1.25rem;line-height:1;min-height:42px}.chat-thread .actions{margin-bottom:10px}
 .message-row{display:flex;align-items:flex-start;gap:5px}.message-row.user{flex-direction:row-reverse}.message-row .avatar{--size:31px}.message-row .avatar-button{margin-top:6px}.message-row .bubble{max-width:calc(100% - 52px);margin-left:0}
 .directory-item{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;margin-top:5px;padding:8px}
+.pinned-conversations{margin-block:14px;padding:12px;border:1px solid var(--line);border-radius:14px;background:var(--field,var(--panel))}
+.pinned-conversations h3{margin:0 0 4px;color:var(--gold)}
+.pinned-conversations .directory-item{position:relative;margin-top:0;border-radius:8px}
+.pinned-conversations .directory-item+.directory-item{border-top:1px solid var(--line)}
+.pin-press-active{filter:brightness(1.18);cursor:grabbing}
+.pinned-conversations :is(.pin-drop-before,.pin-drop-after)::after{content:"";position:absolute;inset-inline:8px;height:2px;background:var(--gold);pointer-events:none}
+.pinned-conversations .pin-drop-before::after{top:0}.pinned-conversations .pin-drop-after::after{bottom:0}
+#conversationPinMenu::backdrop{background:#0006}
 .directory-item b{color:var(--gold);justify-self:end}.world-row .directory-item{grid-template-columns:minmax(0,1fr) auto}
 .world-group{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}.world-group h3{color:var(--gold);margin:0}
 .world-row{display:flex;align-items:center;gap:8px}.theme-switch{flex:none;width:42px;height:24px;border-radius:20px;padding:3px;background:var(--track);border-color:var(--accent-border)}
@@ -2536,7 +2544,7 @@ function privateReaderHeading(){
 }
 function groupDirectory(){
   return '<div class="row between"><div class="tea-directory-title"><h3>群聊</h3><button type="button" class="story-sun" data-tea-library aria-label="茶叙收藏馆" title="茶叙收藏馆"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10h13v3a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5v-3Zm13 1h2a2 2 0 0 1 0 4h-2M3 21h18M8 6c-2-2 2-3 0-5m5 5c-2-2 2-3 0-5"/></svg></button></div><button type="button" data-group-edit="">＋ 新建群聊</button></div>'+
-    state.groups.map(g=>'<button class="directory-item" data-group-open="'+esc(g.id)+'">'+groupAvatar(g)+'<span><strong>'+esc(g.name)+'</strong><small>'+g.members.filter(id=>contact(id)).length+' 位角色 · '+(g.shared?'记忆互通':'独立记忆')+'</small></span><b>›</b></button>').join('');
+    state.groups.map(g=>'<button class="directory-item" data-pin-group="'+esc(g.id)+'" data-group-open="'+esc(g.id)+'">'+groupAvatar(g)+'<span><strong>'+esc(g.name)+'</strong><small>'+g.members.filter(id=>contact(id)).length+' 位角色 · '+(g.shared?'记忆互通':'独立记忆')+'</small></span><b>›</b></button>').join('');
 }
 function renderGroupSettingsMembers(form){
   const members=form.memberDraft.map(contact).filter(Boolean);
@@ -2781,6 +2789,199 @@ async function sendGroup(id,message='',file=null,game=null,storyForward=false,co
   }catch(error){toast(error.message);}
   finally{groupJobs.delete(id);if(refreshNeeded)refreshGroup(id);scheduleSharedMemory();}
 }
+const conversationPinSelector='[data-pin-private],[data-pin-group],[data-pin-online]';
+const sameConversationPin=(a,b)=>a.kind===b.kind&&a.id===b.id&&a.account===b.account;
+function validConversationPins(value,archive){
+  if(!Array.isArray(value))return [];
+  const contacts=new Set(archive.contacts.map(c=>c.id)),groups=new Set(archive.groups.map(g=>g.id)),seen=new Set();
+  return value.flatMap(pin=>{
+    if(!pin||typeof pin.id!=='string'||!pin.id)return [];
+    let record;
+    if((pin.kind==='private'&&contacts.has(pin.id))||(pin.kind==='group'&&groups.has(pin.id))){
+      record={kind:pin.kind,id:pin.id};
+    }else if(pin.kind==='online'&&typeof pin.account==='string'&&pin.account&&typeof pin.name==='string'&&pin.name){
+      record={kind:'online',id:pin.id,account:pin.account,name:pin.name};
+    }
+    if(!record)return [];
+    const key=JSON.stringify([record.kind,record.id,record.account]);
+    if(seen.has(key))return [];
+    seen.add(key);return [record];
+  });
+}
+function pinnedConversations(){
+  const online=typeof ledgerOnline==='undefined'?null:ledgerOnline;
+  const account=online?.pinAccount?.();
+  return state.pinnedConversations.flatMap(pin=>{
+    const c=pin.kind==='private'?contact(pin.id):null;
+    const g=pin.kind==='group'?groupById(pin.id):null;
+    if(c)return [{pin,name:displayName(c),label:'私聊',avatar:passiveAvatar(c)}];
+    if(g)return [{pin,name:g.name,label:'群聊',avatar:groupAvatar(g)}];
+    if(pin.kind==='online'&&account===pin.account){
+      const room=online.pinnedRoom(pin.id);
+      return [{pin,name:room?.name||pin.name,label:'在线聊天',avatar:room?.kind==='group'?groupAvatar(room):avatarMarkup({name:room?.name||pin.name,frame:frameDefaults()})}];
+    }
+    return [];
+  });
+}
+function pinnedConversationCard(){
+  const entries=pinnedConversations();
+  if(!entries.length)return '';
+  return '<section class="pinned-conversations" aria-labelledby="pinnedConversationsTitle"><h3 id="pinnedConversationsTitle">置顶</h3>'+
+    entries.map(({pin,name,label,avatar},index)=>{
+      const navigation=pin.kind==='private'?'data-chat':pin.kind==='group'?'data-group-open':'data-open-pinned-online';
+      return '<button type="button" class="directory-item" data-pinned-index="'+index+'" '+navigation+'="'+esc(pin.id)+'">'+avatar+
+        '<span><strong>'+esc(name)+'</strong><small>'+label+'</small></span><b aria-hidden="true">›</b></button>';
+    }).join('')+'</section>';
+}
+function refreshPinnedConversations(){
+  const host=$('pinnedConversationList');
+  if(host)host.innerHTML=pinnedConversationCard();
+}
+function conversationPinRow(target){
+  const row=target.closest('#pinnedConversationList [data-pinned-index],#view .contact-list :is('+conversationPinSelector+'),#onlineList [data-pin-online]');
+  if(!row)return null;
+  if(row.hasAttribute('data-pinned-index')){
+    const entry=pinnedConversations()[Number(row.dataset.pinnedIndex)];
+    return entry?{row,...entry,inside:true}:null;
+  }
+  const kind=row.hasAttribute('data-pin-private')?'private':row.hasAttribute('data-pin-group')?'group':'online';
+  const id=row.dataset.pinPrivate??row.dataset.pinGroup??row.dataset.pinOnline;
+  const name=row.querySelector('strong')?.textContent;
+  const pin={kind,id};
+  if(kind==='online')Object.assign(pin,{account:ledgerOnline?.pinAccount?.(),name});
+  if(!id||!name||(kind==='online'&&!pin.account))return null;
+  return {row,pin,name,inside:false};
+}
+function saveConversationPins(pins){
+  if(!commit({...state,pinnedConversations:validConversationPins(pins,state)}))return false;
+  refreshPinnedConversations();
+  return true;
+}
+function moveConversationPin(source,target,after){
+  if(sameConversationPin(source,target))return;
+  const pins=state.pinnedConversations.filter(pin=>!sameConversationPin(pin,source));
+  const index=pins.findIndex(pin=>sameConversationPin(pin,target));
+  if(index<0||pins.length===state.pinnedConversations.length)return;
+  pins.splice(index+(after?1:0),0,source);
+  saveConversationPins(pins);
+}
+function showConversationPinMenu(entry){
+  if(deviceLocked||$('conversationPinMenu'))return;
+  const pins=state.pinnedConversations;
+  const saved=pins.some(pin=>sameConversationPin(pin,entry.pin));
+  const visible=pinnedConversations();
+  const index=visible.findIndex(({pin})=>sameConversationPin(pin,entry.pin));
+  const menu=document.createElement('dialog');
+  menu.id='conversationPinMenu';
+  menu.setAttribute('aria-labelledby','conversationPinMenuTitle');
+  menu.innerHTML='<h2 id="conversationPinMenuTitle">'+esc(entry.name)+'</h2><div class="row">'+
+    '<button type="button" data-pin-menu="toggle" autofocus>'+(saved?'取消置顶':'置顶')+'</button>'+
+    (entry.inside&&index>0?'<button type="button" data-pin-menu="up">上移</button>':'')+
+    (entry.inside&&index<visible.length-1?'<button type="button" data-pin-menu="down">下移</button>':'')+
+    '<button type="button" data-pin-menu="close">取消</button></div>';
+  menu.onclick=event=>{
+    if(event.target===menu){menu.close();return;}
+    const action=event.target.closest('[data-pin-menu]')?.dataset.pinMenu;
+    if(!action)return;
+    if(action==='toggle'){
+      const current=state.pinnedConversations;
+      if(saved)saveConversationPins(current.filter(pin=>!sameConversationPin(pin,entry.pin)));
+      else saveConversationPins([...current,entry.pin]);
+    }
+    if(action==='up'||action==='down')moveConversationPin(entry.pin,visible[index+(action==='up'?-1:1)].pin,action==='down');
+    menu.close();
+  };
+  menu.addEventListener('close',()=>menu.remove(),{once:true});
+  document.body.append(menu);
+  menu.showModal();
+}
+let conversationPress,suppressedConversationClick,conversationClickTimer;
+function startConversationPress(target,id,x,y,touch=false){
+  if(conversationPress||deviceLocked)return;
+  const entry=conversationPinRow(target);
+  if(!entry||(!touch&&!entry.inside))return;
+  const press={...entry,id,x,y,touch,held:false,dragging:false,drop:null};
+  conversationPress=press;
+  press.timer=setTimeout(()=>{
+    if(!press.row.isConnected||deviceLocked){finishConversationPress(id,true);return;}
+    press.held=true;
+    press.row.classList.add('pin-press-active');
+  },450);
+}
+function moveConversationPress(id,x,y){
+  const press=conversationPress;
+  if(!press||press.id!==id)return;
+  const distance=Math.hypot(x-press.x,y-press.y);
+  if(!press.held){if(distance>9)finishConversationPress(id,true);return;}
+  if(!press.inside||(!press.dragging&&distance<10))return;
+  press.dragging=true;
+  press.drop?.row.classList.remove('pin-drop-before','pin-drop-after');
+  const hit=document.elementFromPoint(x,y);
+  const row=hit?.closest('#pinnedConversationList [data-pinned-index]');
+  const drop=row&&row!==press.row?conversationPinRow(row):null;
+  press.drop=drop;
+  if(drop){
+    const bounds=row.getBoundingClientRect();
+    drop.after=y>bounds.top+bounds.height/2;
+    row.classList.add(drop.after?'pin-drop-after':'pin-drop-before');
+  }
+}
+function finishConversationPress(id,cancelled=false){
+  const press=conversationPress;
+  if(!press||press.id!==id)return;
+  conversationPress=null;clearTimeout(press.timer);
+  press.row.classList.remove('pin-press-active');
+  press.drop?.row.classList.remove('pin-drop-before','pin-drop-after');
+  if(cancelled||!press.held||!press.row.isConnected||deviceLocked)return;
+  suppressedConversationClick=press.row;
+  clearTimeout(conversationClickTimer);
+  conversationClickTimer=setTimeout(()=>{suppressedConversationClick=null;},650);
+  if(press.dragging){
+    if(press.drop)moveConversationPin(press.pin,press.drop.pin,press.drop.after);
+  }else if(press.touch)showConversationPinMenu(press);
+}
+document.addEventListener('pointerdown',event=>{
+  if(event.pointerType!=='touch'&&event.button===0)startConversationPress(event.target,event.pointerId,event.clientX,event.clientY);
+});
+document.addEventListener('pointermove',event=>{
+  if(event.pointerType!=='touch')moveConversationPress(event.pointerId,event.clientX,event.clientY);
+});
+document.addEventListener('pointerup',event=>{
+  if(event.pointerType!=='touch')finishConversationPress(event.pointerId);
+});
+document.addEventListener('pointercancel',event=>finishConversationPress(event.pointerId,true));
+document.addEventListener('touchstart',event=>{
+  if(event.touches.length!==1){if(conversationPress)finishConversationPress(conversationPress.id,true);return;}
+  const touch=event.changedTouches[0];
+  startConversationPress(touch.target,'touch:'+touch.identifier,touch.clientX,touch.clientY,true);
+},{passive:true});
+document.addEventListener('touchmove',event=>{
+  for(const touch of event.changedTouches){
+    const id='touch:'+touch.identifier;
+    if(conversationPress?.id===id&&conversationPress.held&&event.cancelable)event.preventDefault();
+    moveConversationPress(id,touch.clientX,touch.clientY);
+  }
+},{passive:false});
+for(const type of ['touchend','touchcancel'])document.addEventListener(type,event=>{
+  for(const touch of event.changedTouches){
+    const id='touch:'+touch.identifier;
+    if(type==='touchend'&&conversationPress?.id===id&&conversationPress.held&&event.cancelable)event.preventDefault();
+    finishConversationPress(id,type==='touchcancel');
+  }
+},{passive:false});
+document.addEventListener('click',event=>{
+  if(!event.detail||!suppressedConversationClick?.contains(event.target))return;
+  suppressedConversationClick=null;event.preventDefault();event.stopImmediatePropagation();
+},true);
+document.addEventListener('dragstart',event=>{
+  if(conversationPinRow(event.target))event.preventDefault();
+});
+document.addEventListener('contextmenu',event=>{
+  const entry=conversationPinRow(event.target);
+  if(!entry)return;
+  event.preventDefault();
+  if(event.pointerType!=='touch'&&!conversationPress)showConversationPinMenu(entry);
+});
 const chatHistoryPageSize=20;
 let privateChatPage=0;
 function chatHistoryWindow(messages,page){
@@ -2795,12 +2996,13 @@ function chat(){
   if(!c){
     const list=state.contacts.map(x=>{
       const last=localSession(x).messages.findLast(m=>!replyPending(m));
-      return '<div class="contact-row">'+passiveAvatar(x)+'<button class="contact-link" data-chat="'+esc(x.id)+'"><strong>'+esc(displayName(x))+'</strong><span>'+esc(last?(last.role==='user'?'你：':'')+(last.content||(last.voice?'[语音]':'[图片]')):'还没有对话')+'</span></button><span class="muted">›</span></div>';
+      return '<div class="contact-row" data-pin-private="'+esc(x.id)+'">'+passiveAvatar(x)+'<button class="contact-link" data-chat="'+esc(x.id)+'"><strong>'+esc(displayName(x))+'</strong><span>'+esc(last?(last.role==='user'?'你：':'')+(last.content||(last.voice?'[语音]':'[图片]')):'还没有对话')+'</span></button><span class="muted">›</span></div>';
     }).join('');
     const splitDirectory=['rose-graphite','astral'].includes(state.skin);
     return heading('MAGICAL CORRESPONDENCE','魔法通信','选择一位角色，打开你们的来往信件。')+
       '<section class="panel contact-list"><div class="row contact-list-top"><div class="row contact-list-user">'+passiveAvatar(user)+'<div class="contact-list-name"><strong title="'+esc(user.name)+'">'+esc(user.name)+'</strong><div class="muted">我的头像</div></div></div><div class="row contact-list-actions">'+storySun()+'<button class="primary" data-action="newContact">＋ 新建角色</button></div></div>'+
       (pendingShare?'<p class="notice">请选择接收账单的角色。<button data-action="cancelShare">取消分享</button></p>':'')+
+      '<div id="pinnedConversationList">'+pinnedConversationCard()+'</div>'+
       (splitDirectory?'<div class="rose-directory"><section>'+groupDirectory()+(typeof ledgerOnline==='undefined'?'':ledgerOnline.directory())+'</section><section>'+privateReaderHeading()+ (list||'<div class="empty">通讯录还是空的。新建一个角色开始对话。</div>')+'</section></div>':
         groupDirectory()+(typeof ledgerOnline==='undefined'?'':ledgerOnline.directory())+privateReaderHeading()+(list||'<div class="empty">通讯录还是空的。新建一个角色开始对话。</div>'))+'<p class="contact-signature">BELONG TO S.J.&amp;L.S.R.</p></section>';
   }
@@ -3539,6 +3741,8 @@ async function checkPin(pin){
 function engageDeviceLock(){
   if(!deviceConfig||deviceLocked)return;
   deviceLocked=true;
+  $('conversationPinMenu')?.close();
+  if(conversationPress)finishConversationPress(conversationPress.id,true);
   $('homeOrb').hidden=true;
   document.body.classList.remove('full-chat');
   for(const id of ['orbQuickDialog','teaTools','calculator','dialog','modelError'])if($(id).open)$(id).close();
@@ -6939,7 +7143,7 @@ function skinAvailable(id,archive){
   return Object.hasOwn(skins,id)&&(!Object.hasOwn(skinUnlockIds,id)||archive.mysteryActive.includes(skinUnlockIds[id]));
 }
 const imageDefaults=()=>({url:'',key:'',model:'',generationModel:''});
-const initial = () => ({mysteryActive:[],userPresets:[],sharedMemoryQueue:[],sharedMemoryDone:[],sharedMemoryRecords:[],sharedMemoryCursors:{},readerMarks:[],readerOther:[],readerOtherFolders:[],readerSettings:{font:18,line:1.95,spacing:0,typeface:'serif',mode:'scroll',night:false},kindroid:{unlocked:false,key:'',aiId:''},kindroidTranslation:{preset:'',language:'简体中文'},teaSessions:[],teaLibraryFolders:{regular:[],bonus:[]},teaLibraryPlaces:{},groups:[],scenePresets:[],stories:[],storyCategories:[],moonCategories:[],customStoryStyles:[],storyFont:18,teaFont:17,opening:0, bills:[], billPresets:[], messages:[], charName:'', character:'', user:'', lore:'', profiles:[], profile:'', draft:'',heroTitle:'格兰芬多账本',heroSubtitle:'壁炉旁留着一卷羊皮纸，等你记下今天的收支。',skin:'gryffindor',skinFonts:{},charGender:'',charPersonality:'',userName:'',userGender:'',userPersonality:'',imageApi:imageDefaults(),contacts:[],worlds:[],worldPlacement:{},worldScopes:{},worldGroupSnapshots:[],streamReplies:false,userLook:userDefaults()});
+const initial = () => ({pinnedConversations:[],mysteryActive:[],userPresets:[],sharedMemoryQueue:[],sharedMemoryDone:[],sharedMemoryRecords:[],sharedMemoryCursors:{},readerMarks:[],readerOther:[],readerOtherFolders:[],readerSettings:{font:18,line:1.95,spacing:0,typeface:'serif',mode:'scroll',night:false},kindroid:{unlocked:false,key:'',aiId:''},kindroidTranslation:{preset:'',language:'简体中文'},teaSessions:[],teaLibraryFolders:{regular:[],bonus:[]},teaLibraryPlaces:{},groups:[],scenePresets:[],stories:[],storyCategories:[],moonCategories:[],customStoryStyles:[],storyFont:18,teaFont:17,opening:0, bills:[], billPresets:[], messages:[], charName:'', character:'', user:'', lore:'', profiles:[], profile:'', draft:'',heroTitle:'格兰芬多账本',heroSubtitle:'壁炉旁留着一卷羊皮纸，等你记下今天的收支。',skin:'gryffindor',skinFonts:{},charGender:'',charPersonality:'',userName:'',userGender:'',userPersonality:'',imageApi:imageDefaults(),contacts:[],worlds:[],worldPlacement:{},worldScopes:{},worldGroupSnapshots:[],streamReplies:false,userLook:userDefaults()});
 const chatDraftKey=key+'-chat-drafts';
 const pendingChatDrafts=new Map();
 let state = initial(), storageError = '';
@@ -7009,6 +7213,7 @@ function validate(data){
     ['id','name','nickname','gender','personality','description','preset','draft'].every(k=>string(c[k]))&&c.id&&c.id!=='user'&&
     Array.isArray(c.messages)&&c.messages.every(x=>x&&['user','assistant','system'].includes(x.role)&&string(x.content)))||!unique(result.contacts)||
     !Array.isArray(result.worlds)||!result.worlds.every(x=>x&&['id','title','group','content'].every(k=>string(x[k]))&&typeof x.enabled==='boolean')||!unique(result.worlds))throw Error('通讯录或世界书存档无效');
+  result.pinnedConversations=validConversationPins(result.pinnedConversations,result);
   result.contacts=result.contacts.map(c=>({...memoryDefaults(),...c,language:string(c.language)&&c.language.trim()?c.language.slice(0,40):'中文',translationEnabled:c.translationEnabled===true,autoTranslate:c.autoTranslate===true,speechRules:string(c.speechRules)?c.speechRules.slice(0,2000):'',relationship:string(c.relationship)?c.relationship:''}));
   if(typeof result.streamReplies!=='boolean'||!result.contacts.every(c=>validateChatModes(localConfig(c))))throw Error('聊天模式存档无效');
   if(!result.contacts.every(validMemories))throw Error('记忆档案存档无效');
@@ -8051,6 +8256,11 @@ document.addEventListener('click',e=>{
   }
   if(d.astralWidget&&state.skin==='astral'&&Object.hasOwn(astralWidgets,d.astralWidget)){astralWidgets[d.astralWidget].open();return;}
   if(d.storyAction)storyAction(d).catch(error=>toast(error.message));
+  if(d.openPinnedOnline){
+    const entry=pinnedConversations()[Number(d.pinnedIndex)];
+    if(entry?.pin.kind==='online'&&entry.pin.id===d.openPinnedOnline)void ledgerOnline.openPinned(entry.pin).catch(error=>toast(error.message));
+    return;
+  }
   if(d.action==='onlineChat'){Promise.resolve().then(()=>ledgerOnline.open()).catch(error=>toast(error.message));return;}
   if(d.page&&state.skin==='astral'){
     if(d.page==='vault'||d.page!==page||(d.page==='chat'&&activeContact)){
