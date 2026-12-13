@@ -254,6 +254,10 @@ button.avatar-button:hover,button.avatar-button:focus-visible{border-color:var(-
 .pinned-conversations h3{margin:0 0 4px;color:var(--gold)}
 .pinned-conversations .directory-item{position:relative;margin-top:0;border-radius:8px}
 .pinned-conversations .directory-item+.directory-item{border-top:1px solid var(--line)}
+#avatarCropDialog{width:min(460px,calc(100vw - 28px))}
+.avatar-crop-preview{position:relative;width:max-content;max-width:100%;margin:0 auto;overflow:hidden;touch-action:none;cursor:move}
+.avatar-crop-preview canvas{display:block;max-width:100%;height:auto}
+.avatar-crop-selection{position:absolute;border:2px solid white;box-shadow:0 0 0 150vmax #0008;pointer-events:none}
 .pin-press-active{filter:brightness(1.18);cursor:grabbing}
 .pinned-conversations :is(.pin-drop-before,.pin-drop-after)::after{content:"";position:absolute;inset-inline:8px;height:2px;background:var(--gold);pointer-events:none}
 .pinned-conversations .pin-drop-before::after{top:0}.pinned-conversations .pin-drop-after::after{bottom:0}
@@ -3654,7 +3658,7 @@ function updateLookUrl(form,target,value){
   else if(safePicture(url).startsWith('https:'))form.look[target]=safePicture(url);
   refreshLook(form);
 }
-async function imageFile(file,target){
+async function imageFile(file,target,form){
   if(file.size>15_000_000)throw Error('头像或头像框文件最多 15 MB。');
   const ext=file.name.split('.').pop().toLowerCase();
   const frame=target==='frame';
@@ -3663,7 +3667,7 @@ async function imageFile(file,target){
   if(typeof createImageBitmap==='function'){
     const bitmap=await createImageBitmap(file).catch(()=>null);
     if(bitmap){
-      try{return renderLookImage(bitmap,frame);}
+      try{return await prepareLookImage(bitmap,frame,form);}
       finally{bitmap.close();}
     }
   }
@@ -3675,11 +3679,85 @@ async function imageFile(file,target){
       image.onerror=()=>reject(Error('无法读取这张图片，请试试 JPG、PNG 或 WebP 格式。'));
       image.src=src;
     });
-    return renderLookImage(image,frame);
+    return await prepareLookImage(image,frame,form);
   }finally{URL.revokeObjectURL(src);}
 }
+async function prepareLookImage(image,frame,form){
+  if(frame)return renderLookImage(image,true);
+  if(!form.isConnected||!$('dialog').open)return null;
+  const crop=image.width===image.height?{x:0,y:0,size:image.width}:await selectAvatarCrop(image);
+  if(!crop)return null;
+  const canvas=document.createElement('canvas');
+  canvas.width=canvas.height=crop.size;
+  canvas.getContext('2d').drawImage(image,crop.x,crop.y,crop.size,crop.size,0,0,crop.size,crop.size);
+  const png=canvas.toDataURL('image/png');
+  if(!png.startsWith('data:image/png;'))throw Error('无法保存原尺寸头像，请缩小裁剪范围。');
+  return png;
+}
+function selectAvatarCrop(image){
+  const maximum=Math.min(image.width,image.height),panel=document.createElement('dialog');
+  panel.id='avatarCropDialog';
+  panel.setAttribute('aria-labelledby','avatarCropTitle');
+  panel.innerHTML='<h2 id="avatarCropTitle">裁剪头像</h2><p class="muted">拖动方框选取位置，也可以用方向键微调。</p>'+
+    '<div class="avatar-crop-preview" tabindex="0" aria-label="方形裁剪区域"><canvas></canvas><span class="avatar-crop-selection"></span></div>'+
+    '<label>选框大小<input type="range" min="1" max="100" value="100"></label>'+
+    '<div class="row actions"><button type="button" class="primary">确认裁剪</button><button type="button">取消</button></div>';
+  const preview=panel.querySelector('.avatar-crop-preview'),selection=preview.querySelector('span'),canvas=preview.querySelector('canvas'),slider=panel.querySelector('input');
+  const scaled=Math.min(1,320/image.width,260/image.height);
+  canvas.width=Math.max(1,Math.round(image.width*scaled));
+  canvas.height=Math.max(1,Math.round(image.height*scaled));
+  canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);
+  let size=maximum,x=(image.width-size)/2,y=(image.height-size)/2,drag;
+  function place(left,top){
+    x=Math.max(0,Math.min(image.width-size,left));
+    y=Math.max(0,Math.min(image.height-size,top));
+    Object.assign(selection.style,{left:100*x/image.width+'%',top:100*y/image.height+'%',width:100*size/image.width+'%',height:100*size/image.height+'%'});
+  }
+  slider.oninput=()=>{
+    const previous=size;
+    size=Math.max(1,Math.round(maximum*Number(slider.value)/100));
+    place(x+(previous-size)/2,y+(previous-size)/2);
+  };
+  preview.onpointerdown=event=>{
+    if(drag||event.button!==0)return;
+    const bounds=preview.getBoundingClientRect();
+    const left=(event.clientX-bounds.left)*image.width/bounds.width;
+    const top=(event.clientY-bounds.top)*image.height/bounds.height;
+    if(left<x||left>x+size||top<y||top>y+size)place(left-size/2,top-size/2);
+    drag={id:event.pointerId,x:event.clientX,y:event.clientY,left:x,top:y};
+    preview.setPointerCapture(event.pointerId);
+  };
+  preview.onpointermove=event=>{
+    if(drag?.id!==event.pointerId)return;
+    const bounds=preview.getBoundingClientRect();
+    place(drag.left+(event.clientX-drag.x)*image.width/bounds.width,drag.top+(event.clientY-drag.y)*image.height/bounds.height);
+  };
+  preview.onlostpointercapture=()=>{drag=null;};
+  preview.onkeydown=event=>{
+    const step=event.shiftKey?10:1;
+    const offsets={ArrowLeft:[-step,0],ArrowRight:[step,0],ArrowUp:[0,-step],ArrowDown:[0,step]};
+    if(!Object.hasOwn(offsets,event.key))return;
+    event.preventDefault();
+    const [dx,dy]=offsets[event.key];
+    place(x+dx,y+dy);
+  };
+  place(x,y);
+  return new Promise(resolve=>{
+    let crop=null;
+    const parent=$('dialog'),listeners=new AbortController();
+    parent.addEventListener('close',()=>panel.close(),{once:true,signal:listeners.signal});
+    const [confirm,cancel]=panel.querySelectorAll('button');
+    confirm.onclick=()=>{crop={x:Math.round(x),y:Math.round(y),size};panel.close();};
+    cancel.onclick=()=>panel.close();
+    panel.addEventListener('close',()=>{
+      listeners.abort();panel.remove();resolve(crop);
+    },{once:true});
+    document.body.append(panel);
+    panel.showModal();
+  });
+}
 function renderLookImage(image,frame){
-  const factor=Math.min(1,(frame?480:320)/Math.max(image.width,image.height));
+  const factor=Math.min(1,480/Math.max(image.width,image.height));
   const canvas=document.createElement('canvas');
   canvas.width=Math.max(1,Math.round(image.width*factor));canvas.height=Math.max(1,Math.round(image.height*factor));
   canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);
@@ -8704,7 +8782,8 @@ document.addEventListener('change',async e=>{
         const file=t.files[0],status=target==='avatar'?$('avatarFileStatus'):null;
         if(status){status.hidden=false;status.textContent='正在读取相册图片…';}
         try{
-          const src=await imageFile(file,target);
+          const src=await imageFile(file,target,form);
+          if(!src){if(t.files[0]===file){t.value='';if(status)status.hidden=true;}return;}
           if(form.isConnected&&$('dialog').open&&t.files[0]===file){
             form.look[target]=src;form.elements[target+'Url'].value='';refreshLook(form);
             if(status)status.textContent='头像预览已更新，保存后生效。';
