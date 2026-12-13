@@ -2896,11 +2896,11 @@ function showConversationPinMenu(entry){
   menu.showModal();
 }
 let conversationPress,suppressedConversationClick,conversationClickTimer;
-function startConversationPress(target,id,x,y){
+function startConversationPress(target,id,x,y,touch=false){
   if(conversationPress||deviceLocked)return;
   const entry=conversationPinRow(target);
-  if(!entry)return;
-  const press={...entry,id,x,y,held:false,dragging:false,drop:null};
+  if(!entry||(!touch&&!entry.inside))return;
+  const press={...entry,id,x,y,touch,held:false,dragging:false,drop:null};
   conversationPress=press;
   press.timer=setTimeout(()=>{
     if(!press.row.isConnected||deviceLocked){finishConversationPress(id,true);return;}
@@ -2938,7 +2938,7 @@ function finishConversationPress(id,cancelled=false){
   conversationClickTimer=setTimeout(()=>{suppressedConversationClick=null;},650);
   if(press.dragging){
     if(press.drop)moveConversationPin(press.pin,press.drop.pin,press.drop.after);
-  }else showConversationPinMenu(press);
+  }else if(press.touch)showConversationPinMenu(press);
 }
 document.addEventListener('pointerdown',event=>{
   if(event.pointerType!=='touch'&&event.button===0)startConversationPress(event.target,event.pointerId,event.clientX,event.clientY);
@@ -2953,7 +2953,7 @@ document.addEventListener('pointercancel',event=>finishConversationPress(event.p
 document.addEventListener('touchstart',event=>{
   if(event.touches.length!==1){if(conversationPress)finishConversationPress(conversationPress.id,true);return;}
   const touch=event.changedTouches[0];
-  startConversationPress(touch.target,'touch:'+touch.identifier,touch.clientX,touch.clientY);
+  startConversationPress(touch.target,'touch:'+touch.identifier,touch.clientX,touch.clientY,true);
 },{passive:true});
 document.addEventListener('touchmove',event=>{
   for(const touch of event.changedTouches){
@@ -2980,7 +2980,7 @@ document.addEventListener('contextmenu',event=>{
   const entry=conversationPinRow(event.target);
   if(!entry)return;
   event.preventDefault();
-  if(!conversationPress)showConversationPinMenu(entry);
+  if(event.pointerType!=='touch'&&!conversationPress)showConversationPinMenu(entry);
 });
 const chatHistoryPageSize=20;
 let privateChatPage=0;
