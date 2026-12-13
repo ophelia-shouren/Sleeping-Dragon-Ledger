@@ -254,6 +254,10 @@ button.avatar-button:hover,button.avatar-button:focus-visible{border-color:var(-
 .pinned-conversations h3{margin:0 0 4px;color:var(--gold)}
 .pinned-conversations .directory-item{position:relative;margin-top:0;border-radius:8px}
 .pinned-conversations .directory-item+.directory-item{border-top:1px solid var(--line)}
+#avatarCropDialog{width:min(460px,calc(100vw - 28px))}
+.avatar-crop-preview{position:relative;width:max-content;max-width:100%;margin:0 auto;overflow:hidden;touch-action:none;cursor:move}
+.avatar-crop-preview canvas{display:block;max-width:100%;height:auto}
+.avatar-crop-selection{position:absolute;border:2px solid white;box-shadow:0 0 0 150vmax #0008;pointer-events:none}
 .pin-press-active{filter:brightness(1.18);cursor:grabbing}
 .pinned-conversations :is(.pin-drop-before,.pin-drop-after)::after{content:"";position:absolute;inset-inline:8px;height:2px;background:var(--gold);pointer-events:none}
 .pinned-conversations .pin-drop-before::after{top:0}.pinned-conversations .pin-drop-after::after{bottom:0}
@@ -2926,6 +2930,7 @@ function startConversationPress(target,id,x,y,touch=false){
   if(!entry||(!touch&&!entry.inside))return;
   const press={...entry,id,x,y,touch,held:false,dragging:false,drop:null};
   conversationPress=press;
+  if(touch)document.addEventListener('touchmove',moveTouchedConversation,{passive:false});
   press.timer=setTimeout(()=>{
     if(!press.row.isConnected||deviceLocked){finishConversationPress(id,true);return;}
     press.held=true;
@@ -2954,6 +2959,7 @@ function finishConversationPress(id,cancelled=false){
   const press=conversationPress;
   if(!press||press.id!==id)return;
   conversationPress=null;clearTimeout(press.timer);
+  if(press.touch)document.removeEventListener('touchmove',moveTouchedConversation);
   press.row.classList.remove('pin-press-active');
   press.drop?.row.classList.remove('pin-drop-before','pin-drop-after');
   if(cancelled||!press.held||!press.row.isConnected||deviceLocked)return;
@@ -2979,13 +2985,13 @@ document.addEventListener('touchstart',event=>{
   const touch=event.changedTouches[0];
   startConversationPress(touch.target,'touch:'+touch.identifier,touch.clientX,touch.clientY,true);
 },{passive:true});
-document.addEventListener('touchmove',event=>{
+function moveTouchedConversation(event){
   for(const touch of event.changedTouches){
     const id='touch:'+touch.identifier;
     if(conversationPress?.id===id&&conversationPress.held&&event.cancelable)event.preventDefault();
     moveConversationPress(id,touch.clientX,touch.clientY);
   }
-},{passive:false});
+}
 for(const type of ['touchend','touchcancel'])document.addEventListener(type,event=>{
   for(const touch of event.changedTouches){
     const id='touch:'+touch.identifier;
@@ -3035,11 +3041,16 @@ function chat(){
   const mode=localConfig(c).mode,ai=mode==='ai',session=localSession(c);
   const busy=ai&&threads.has(c.id),name=displayName(c),prefs=chatDisplay(c);
   const typing=busy||(mode==='cards'&&localRuns.has(c.id));
-  const now=Date.now(),selected=messageSelection(c,mode,session.messages);
-  const history=chatHistoryWindow(session.messages,privateChatPage);
+  const selected=messageSelection(c,mode,session.messages);
   return (state.skin==='astral'?astralChatRoster(c):'')+'<section class="panel chat-thread"><div class="chat-top"><button data-action="contacts" aria-label="返回通讯录">‹</button>'+avatarButton(c.id,c,{edit:true,poke:mode==='cards'})+'<div class="chat-name"><h2>'+esc(name)+'</h2>'+(mode==='cards'?cardPackStatusMarkup(c):'')+'</div>'+passiveAvatar(chatUser,'user-avatar')+'<div class="chat-tools"><button class="star-button" data-action="chatDirectory" aria-label="打开私聊设置" title="私聊设置">★</button></div></div>'+
-    messageActionBar(selected)+'<div id="messages" class="messages">'+
-    (history.start?'<div class="chat-history-page"><button type="button" data-action="olderChatPage">查看更早的消息</button></div>':'')+
+    messageActionBar(selected)+'<div id="messages" class="messages" tabindex="-1">'+privateChatHistory(c,mode,session,prefs,selected,typing)+'</div>'+
+    (ai&&c.provider!=='kindroid'&&!busy&&!lock&&c.messages.at(-1)?.role==='user'?'<div class="notice">'+esc(replyErrors.has(c.id)?'上一封信未收到回信。':'上一封信尚无回信。')+' <button data-action="retry">重试回信</button></div>':'')+
+    (mysteryChatBlocked([c.id])?'<p class="notice" role="status">绑定世界书已关闭。重新启用后可继续聊天。</p>':lock?teaLockNotice(lock):'<form id="chatForm"><label>写信<textarea data-draft="'+esc(c.id)+'" name="message" placeholder="写给你的角色…">'+esc(session.draft)+'</textarea></label>'+quoteDraft(c.id,mode)+chatAttachments(c,busy)+'</form>')+'</section>';
+}
+function privateChatHistory(c,mode,session,prefs,selected,typing){
+  const now=Date.now(),ai=mode==='ai',name=displayName(c),chatUser={...appearance('user'),name:'你',nickname:''};
+  const history=chatHistoryWindow(session.messages,privateChatPage);
+  return (history.start?'<div class="chat-history-page"><button type="button" data-action="olderChatPage">查看更早的消息</button></div>':'')+
     (history.messages.length?history.messages.map((x,offset)=>{
       const i=history.start+offset;
       if(mode==='keyword'&&replyPending(x,now))return typingBubble(c);
@@ -3059,9 +3070,21 @@ function chat(){
           layout.name+(j===0?quoteMarkup(x.quote):'')+(x.readerExcerpt?readerExcerptCard(x.readerExcerpt):x.storyForward?forwardedStoryCard(x):card?renderChatCard(card):'<p>'+esc(part)+(last&&x.role==='assistant'&&mode==='ai'&&translationAvailable(c)&&!selected?kindroidTranslationStar(c,x,i):'')+'</p>')+
           (last?image+cardVoiceMarkup(x):'')+(last&&x.role==='assistant'&&mode==='ai'&&translationAvailable(c)&&!selected?kindroidTranslationMarkup(c,x,i):'')+layout.time+'</article></div>';
       }).join('');
-    }).join(''):'<div class="empty">✧　还没有来信。写下你的第一封信吧。</div>')+(history.current?'<div class="chat-history-page"><button type="button" data-action="newerChatPage">查看较新的消息</button><button type="button" data-action="latestChatPage">回到最新</button></div>':typing?typingBubble(c,prefs.showName,ai?chatStreamPreviews.get(c.id):undefined):'')+'</div>'+
-    (ai&&c.provider!=='kindroid'&&!busy&&!lock&&c.messages.at(-1)?.role==='user'?'<div class="notice">'+esc(replyErrors.has(c.id)?'上一封信未收到回信。':'上一封信尚无回信。')+' <button data-action="retry">重试回信</button></div>':'')+
-    (mysteryChatBlocked([c.id])?'<p class="notice" role="status">绑定世界书已关闭。重新启用后可继续聊天。</p>':lock?teaLockNotice(lock):'<form id="chatForm"><label>写信<textarea data-draft="'+esc(c.id)+'" name="message" placeholder="写给你的角色…">'+esc(session.draft)+'</textarea></label>'+quoteDraft(c.id,mode)+chatAttachments(c,busy)+'</form>')+'</section>';
+    }).join(''):'<div class="empty">✧　还没有来信。写下你的第一封信吧。</div>')+(history.current?'<div class="chat-history-page"><button type="button" data-action="newerChatPage">查看较新的消息</button><button type="button" data-action="latestChatPage">回到最新</button></div>':typing?typingBubble(c,prefs.showName,mode==='ai'?chatStreamPreviews.get(c.id):undefined):'');
+}
+function changePrivateChatHistory(c,action,keyboard){
+  const feed=$('messages'),mode=localConfig(c).mode,session=localSession(c);
+  if(!feed)return;
+  const current=chatHistoryWindow(session.messages,privateChatPage).current;
+  const next=action==='latestChatPage'?0:current+(action==='olderChatPage'?1:-1);
+  privateChatPage=chatHistoryWindow(session.messages,next).current;
+  if(privateChatPage===current)return;
+  const selected=messageSelection(c,mode,session.messages);
+  const typing=mode==='ai'?threads.has(c.id):mode==='cards'&&localRuns.has(c.id);
+  feed.innerHTML=privateChatHistory(c,mode,session,chatDisplay(c),selected,typing);
+  feed.scrollTop=action==='newerChatPage'&&privateChatPage?0:feed.scrollHeight;
+  if(keyboard)feed.focus({preventScroll:true});
+  scheduleTypingReveal();
 }
 function cards(){
   const roles=state.contacts.map(c=>'<button class="persona-tile" data-card="'+esc(c.id)+'">'+avatarMarkup(c)+'<span><strong>'+esc(displayName(c))+'</strong></span></button>').join('');
@@ -3630,7 +3653,7 @@ function openLook(id,returnCard=''){
   const existing=[...new Set([state.userLook,...state.contacts].map(x=>x.frame.src).filter(Boolean))];
   dialog('<h2>'+esc(person.nickname||person.name||'角色')+'的头像与头像框</h2><form id="lookForm" data-id="'+esc(id)+'" data-return-card="'+esc(returnCard)+'">'+
     '<div class="avatar-preview" id="lookPreview">'+avatarMarkup(person)+'</div><div class="fields">'+
-    '<div><h3>圆形头像</h3><label>上传头像 JPG / PNG<input type="file" name="avatarFile" accept=".jpg,.jpeg,.png,image/jpeg,image/png"></label><label>头像图片 URL<input name="avatarUrl" type="url" placeholder="https://…" value="'+esc(person.avatar.startsWith('https:')?person.avatar:'')+'"></label><button type="button" data-clear-look="avatar">移除头像</button></div>'+
+    '<div><h3>圆形头像</h3><label>从相册选择头像<input type="file" name="avatarFile" accept="image/*"></label><p class="muted" id="avatarFileStatus" role="status" hidden></p><label>头像图片 URL<input name="avatarUrl" type="url" placeholder="https://…" value="'+esc(person.avatar.startsWith('https:')?person.avatar:'')+'"></label><button type="button" data-clear-look="avatar">移除头像</button></div>'+
     '<div><h3>透明头像框</h3><label>上传头像框 PNG / PSD<input type="file" name="frameFile" accept=".png,.psd,image/png,image/vnd.adobe.photoshop"></label><label>头像框图片 URL<input name="frameUrl" type="url" placeholder="https://…" value="'+esc(f.src.startsWith('https:')?f.src:'')+'"></label>'+
     (existing.length?'<label>使用已上传的框<select name="existing"><option value="">选择已有头像框</option>'+existing.map((_,i)=>'<option value="'+i+'">头像框 '+(i+1)+'</option>').join('')+'</select></label>':'')+
     '<button type="button" data-clear-look="frame">移除头像框</button></div></div>'+
@@ -3654,21 +3677,110 @@ function updateLookUrl(form,target,value){
   else if(safePicture(url).startsWith('https:'))form.look[target]=safePicture(url);
   refreshLook(form);
 }
-async function imageFile(file,target){
+async function imageFile(file,target,form){
   if(file.size>15_000_000)throw Error('头像或头像框文件最多 15 MB。');
   const ext=file.name.split('.').pop().toLowerCase();
-  let image;
-  if(ext==='psd'&&target==='frame')image=await psdComposite(file);
-  else{
-    if(!(target==='frame'?['png']:['jpg','jpeg','png']).includes(ext))throw Error('请选择支持的图片格式。');
-    image=await createImageBitmap(file);
+  const frame=target==='frame';
+  if(frame&&ext!=='psd'&&ext!=='png'&&file.type!=='image/png')throw Error('请选择 PNG 或 PSD 头像框。');
+  if(frame&&ext==='psd')return renderLookImage(await psdComposite(file),true);
+  if(typeof createImageBitmap==='function'){
+    const bitmap=await createImageBitmap(file).catch(()=>null);
+    if(bitmap){
+      try{return await prepareLookImage(bitmap,frame,form);}
+      finally{bitmap.close();}
+    }
   }
-  const factor=Math.min(1,(target==='frame'?480:320)/Math.max(image.width,image.height));
+  const src=URL.createObjectURL(file);
+  try{
+    const image=new Image();
+    await new Promise((resolve,reject)=>{
+      image.onload=resolve;
+      image.onerror=()=>reject(Error('无法读取这张图片，请试试 JPG、PNG 或 WebP 格式。'));
+      image.src=src;
+    });
+    return await prepareLookImage(image,frame,form);
+  }finally{URL.revokeObjectURL(src);}
+}
+async function prepareLookImage(image,frame,form){
+  if(frame)return renderLookImage(image,true);
+  if(!form.isConnected||!$('dialog').open)return null;
+  const crop=image.width===image.height?{x:0,y:0,size:image.width}:await selectAvatarCrop(image);
+  if(!crop)return null;
+  const canvas=document.createElement('canvas');
+  canvas.width=canvas.height=crop.size;
+  canvas.getContext('2d').drawImage(image,crop.x,crop.y,crop.size,crop.size,0,0,crop.size,crop.size);
+  const png=canvas.toDataURL('image/png');
+  if(!png.startsWith('data:image/png;'))throw Error('无法保存原尺寸头像，请缩小裁剪范围。');
+  return png;
+}
+function selectAvatarCrop(image){
+  const maximum=Math.min(image.width,image.height),panel=document.createElement('dialog');
+  panel.id='avatarCropDialog';
+  panel.setAttribute('aria-labelledby','avatarCropTitle');
+  panel.innerHTML='<h2 id="avatarCropTitle">裁剪头像</h2><p class="muted">拖动方框选取位置，也可以用方向键微调。</p>'+
+    '<div class="avatar-crop-preview" tabindex="0" aria-label="方形裁剪区域"><canvas></canvas><span class="avatar-crop-selection"></span></div>'+
+    '<label>选框大小<input type="range" min="1" max="100" value="100"></label>'+
+    '<div class="row actions"><button type="button" class="primary">确认裁剪</button><button type="button">取消</button></div>';
+  const preview=panel.querySelector('.avatar-crop-preview'),selection=preview.querySelector('span'),canvas=preview.querySelector('canvas'),slider=panel.querySelector('input');
+  const scaled=Math.min(1,320/image.width,260/image.height);
+  canvas.width=Math.max(1,Math.round(image.width*scaled));
+  canvas.height=Math.max(1,Math.round(image.height*scaled));
+  canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);
+  let size=maximum,x=(image.width-size)/2,y=(image.height-size)/2,drag;
+  function place(left,top){
+    x=Math.max(0,Math.min(image.width-size,left));
+    y=Math.max(0,Math.min(image.height-size,top));
+    Object.assign(selection.style,{left:100*x/image.width+'%',top:100*y/image.height+'%',width:100*size/image.width+'%',height:100*size/image.height+'%'});
+  }
+  slider.oninput=()=>{
+    const previous=size;
+    size=Math.max(1,Math.round(maximum*Number(slider.value)/100));
+    place(x+(previous-size)/2,y+(previous-size)/2);
+  };
+  preview.onpointerdown=event=>{
+    if(drag||event.button!==0)return;
+    const bounds=preview.getBoundingClientRect();
+    const left=(event.clientX-bounds.left)*image.width/bounds.width;
+    const top=(event.clientY-bounds.top)*image.height/bounds.height;
+    if(left<x||left>x+size||top<y||top>y+size)place(left-size/2,top-size/2);
+    drag={id:event.pointerId,x:event.clientX,y:event.clientY,left:x,top:y};
+    preview.setPointerCapture(event.pointerId);
+  };
+  preview.onpointermove=event=>{
+    if(drag?.id!==event.pointerId)return;
+    const bounds=preview.getBoundingClientRect();
+    place(drag.left+(event.clientX-drag.x)*image.width/bounds.width,drag.top+(event.clientY-drag.y)*image.height/bounds.height);
+  };
+  preview.onlostpointercapture=()=>{drag=null;};
+  preview.onkeydown=event=>{
+    const step=event.shiftKey?10:1;
+    const offsets={ArrowLeft:[-step,0],ArrowRight:[step,0],ArrowUp:[0,-step],ArrowDown:[0,step]};
+    if(!Object.hasOwn(offsets,event.key))return;
+    event.preventDefault();
+    const [dx,dy]=offsets[event.key];
+    place(x+dx,y+dy);
+  };
+  place(x,y);
+  return new Promise(resolve=>{
+    let crop=null;
+    const parent=$('dialog'),listeners=new AbortController();
+    parent.addEventListener('close',()=>panel.close(),{once:true,signal:listeners.signal});
+    const [confirm,cancel]=panel.querySelectorAll('button');
+    confirm.onclick=()=>{crop={x:Math.round(x),y:Math.round(y),size};panel.close();};
+    cancel.onclick=()=>panel.close();
+    panel.addEventListener('close',()=>{
+      listeners.abort();panel.remove();resolve(crop);
+    },{once:true});
+    document.body.append(panel);
+    panel.showModal();
+  });
+}
+function renderLookImage(image,frame){
+  const factor=Math.min(1,480/Math.max(image.width,image.height));
   const canvas=document.createElement('canvas');
   canvas.width=Math.max(1,Math.round(image.width*factor));canvas.height=Math.max(1,Math.round(image.height*factor));
   canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);
-  image.close?.();
-  return canvas.toDataURL(target==='frame'?'image/png':'image/webp',.88);
+  return canvas.toDataURL(frame?'image/png':'image/webp',.88);
 }
 async function psdComposite(file){
   const buffer=await file.arrayBuffer(),v=new DataView(buffer),bytes=new Uint8Array(buffer);
@@ -6404,7 +6516,7 @@ function saveChatDisplay(form){
 const chatSentenceSegmenter=typeof Intl.Segmenter==='function'?new Intl.Segmenter('zh',{granularity:'sentence'}):null;
 function chatBubbleParts(message,prefs){
   const content=message.content;
-  if(message.storyForward||message.role==='assistant'&&!prefs.split)return [content];
+  if(message.storyForward||!prefs.split)return [content];
   const lines=content.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
   if(message.role==='user')return lines.length?lines:[''];
   const titleDot=/\b(?:Mr|Mrs|Ms|Miss|Mx|Dr|Prof|Rev|Sr|Jr|St)\.(?=[ \t]*\p{L})/giu;
@@ -8523,11 +8635,7 @@ document.addEventListener('click',e=>{
     case 'olderChatPage':case 'newerChatPage':case 'latestChatPage':{
       const c=contact(activeContact);
       if(!c||page!=='chat')break;
-      const current=chatHistoryWindow(localSession(c).messages,privateChatPage).current;
-      const next=d.action==='latestChatPage'?0:current+(d.action==='olderChatPage'?1:-1);
-      privateChatPage=chatHistoryWindow(localSession(c).messages,next).current;
-      render();
-      if(d.action==='newerChatPage'&&privateChatPage)$('messages').scrollTop=0;
+      changePrivateChatHistory(c,d.action,e.detail===0);
       break;
     }
     case 'cancelShare':pendingShare='';render();break;
@@ -8686,9 +8794,19 @@ document.addEventListener('change',async e=>{
       if(t.type==='file'&&t.files[0]){
         const target=t.name.replace('File',''),submit=form.querySelector('[type=submit],button.primary');
         form.look.loading=(form.look.loading||0)+1;submit.disabled=true;
+        const file=t.files[0],status=target==='avatar'?$('avatarFileStatus'):null;
+        if(status){status.hidden=false;status.textContent='正在读取相册图片…';}
         try{
-          const src=await imageFile(t.files[0],target);
-          if(form.isConnected&&$('dialog').open){form.look[target]=src;form.elements[target+'Url'].value='';refreshLook(form);}
+          const src=await imageFile(file,target,form);
+          if(!src){if(t.files[0]===file){t.value='';if(status)status.hidden=true;}return;}
+          if(form.isConnected&&$('dialog').open&&t.files[0]===file){
+            form.look[target]=src;form.elements[target+'Url'].value='';refreshLook(form);
+            if(status)status.textContent='头像预览已更新，保存后生效。';
+          }
+        }catch(error){
+          if(t.files[0]!==file)return;
+          if(status&&form.isConnected)status.textContent=error.message;
+          throw error;
         }finally{form.look.loading--;submit.disabled=!!form.look.loading;}
       }
     }
