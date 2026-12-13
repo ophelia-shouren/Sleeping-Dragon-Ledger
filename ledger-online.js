@@ -312,6 +312,27 @@ const ledgerOnline = (() => {
   function directory(){
     return '<button type="button" class="directory-item" data-action="onlineChat" aria-haspopup="dialog">'+personAvatar('◈')+'<span><strong>在线聊天</strong><small>'+(inviteFromUrl()?'你收到了会话邀请':'和朋友私聊、建群或邀请角色')+'</small></span><b>›</b></button>';
   }
+  function pinAccount(){
+    return localStorage.getItem(sessionKey)?(localStorage.getItem(accountNameKey)||'').toLowerCase():'';
+  }
+  function pinnedRoom(id){
+    return onlineIdentity===accessToken()?knownRooms?.find(room=>room.id===id):null;
+  }
+  async function openPinned(pin){
+    if(pin.account!==pinAccount())return;
+    pendingOnlineAction=async()=>{
+      if(pin.account!==pinAccount()){rooms();return;}
+      const token=accessToken();
+      const serial=screen('在线聊天','<p class="muted">正在打开置顶会话…</p>'+end);
+      try{
+        const current=(await readRooms(true)).find(room=>room.id===pin.id);
+        if(!active(serial)||token!==accessToken()||pin.account!==pinAccount())return;
+        if(current)chatRoom(current);
+        else{rooms();toast('该在线会话已不存在或已退出。');}
+      }catch(error){if(active(serial)){rooms();toast(error.message);}}
+    };
+    return open();
+  }
   function userPersona(){
     return [['性别',state.userGender],['性格',state.userPersonality],['人设',state.user]].filter(x=>x[1]).map(([k,v])=>k+'：'+v).join('\n');
   }
@@ -376,6 +397,7 @@ const ledgerOnline = (() => {
     clearTimeout(noticeTimer);clearTimeout(pollTimer);noticeSession=null;queuedNotice=null;resumeChat=null;
     el('onlineNotice')?.remove();roomsRequest=null;roomsAt=0;onlineIdentity=null;me=null;onlineUserProfile=null;syncedProfile=null;knownRooms=null;
     views.clear();pictures.clear();lookCache.clear();detailsInFlight.clear();feedsInFlight.clear();localTyping.clear();
+    refreshPinnedConversations();
   }
   async function initialOnlineProfile(){
     const look=appearance('user'),[avatar,frame]=await Promise.all([avatarThumbnail(),compactFrame(look.frame)]);
@@ -420,6 +442,7 @@ const ledgerOnline = (() => {
       if(!active(serial)||accessToken()!==token)return;
       if(!identityResult.me?.id)throw Error('服务器没有确认登录身份，请重新登录。');
       me=identityResult.me;onlineUserProfile=profileResult.profile;
+      refreshPinnedConversations();
       localStorage.setItem(profileReadyKey,'1');startNotices();
       void syncVision().catch(()=>{});
       const next=pendingOnlineAction;pendingOnlineAction=null;if(next){await next();return;}const invite=inviteFromUrl();if(invite)join(invite);else rooms();
@@ -721,7 +744,7 @@ const ledgerOnline = (() => {
       const signature=JSON.stringify(list);
       if(signature===previous)return;
       previous=signature;
-      el('onlineList').innerHTML=list.map(x=>'<button type="button" class="directory-item" data-online-room="'+esc(x.id)+'">'+(x.kind==='group'?groupAvatar(x):personAvatar(x.name))+'<span><strong>'+esc(x.name)+'</strong><small>'+esc(x.preview||(x.kind==='group'?'群聊':'私聊'))+'</small></span>'+(x.unread?'<b aria-label="'+Number(x.unread)+' 条未读消息" style="display:inline-grid;place-items:center;min-width:1.7em;height:1.7em;border:1px solid var(--gold);border-radius:50%;font:inherit;font-size:.82em;color:var(--gold);background:var(--panel)">'+(x.unread>99?'99+':Number(x.unread))+'</b>':'<b>›</b>')+'</button>').join('')||'<div class="empty">还没有在线会话</div>';
+      el('onlineList').innerHTML=list.map(x=>'<button type="button" class="directory-item" data-pin-online="'+esc(x.id)+'" data-online-room="'+esc(x.id)+'">'+(x.kind==='group'?groupAvatar(x):personAvatar(x.name))+'<span><strong>'+esc(x.name)+'</strong><small>'+esc(x.preview||(x.kind==='group'?'群聊':'私聊'))+'</small></span>'+(x.unread?'<b aria-label="'+Number(x.unread)+' 条未读消息" style="display:inline-grid;place-items:center;min-width:1.7em;height:1.7em;border:1px solid var(--gold);border-radius:50%;font:inherit;font-size:.82em;color:var(--gold);background:var(--panel)">'+(x.unread>99?'99+':Number(x.unread))+'</b>':'<b>›</b>')+'</button>').join('')||'<div class="empty">还没有在线会话</div>';
       el('onlineList').querySelectorAll('button').forEach(b=>{
         b.onclick=()=>chatRoom(list.find(x=>x.id===b.dataset.onlineRoom));
         b.onpointerdown=()=>prefetchRoom(b.dataset.onlineRoom);
@@ -2119,7 +2142,7 @@ const ledgerOnline = (() => {
       if(active(serial))members(current);
     });
   }
-  return {directory,open,inviteFromUrl,shareArchive,syncVision,forwardExternal,kindroid:data=>request('kindroid-send',data)};
+  return {directory,open,pinAccount,pinnedRoom,openPinned,inviteFromUrl,shareArchive,syncVision,forwardExternal,kindroid:data=>request('kindroid-send',data)};
 })();
 
 
