@@ -6516,12 +6516,9 @@ function saveChatDisplay(form){
 const chatSentenceSegmenter=typeof Intl.Segmenter==='function'?new Intl.Segmenter('zh',{granularity:'sentence'}):null;
 function chatBubbleParts(message,prefs){
   const content=message.content;
-  if(message.storyForward||message.role==='assistant'&&!prefs.split)return [content];
+  if(message.storyForward||!prefs.split)return [content];
   const lines=content.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
-  if(message.role==='user'){
-    const maxUserBubbles=8;
-    return lines.length>maxUserBubbles?[...lines.slice(0,maxUserBubbles-1),lines.slice(maxUserBubbles-1).join('\n')]:lines.length?lines:[''];
-  }
+  if(message.role==='user')return lines.length?lines:[''];
   const titleDot=/\b(?:Mr|Mrs|Ms|Miss|Mx|Dr|Prof|Rev|Sr|Jr|St)\.(?=[ \t]*\p{L})/giu;
   const placeholder='\uE000';
   const parts=lines.flatMap(line=>{
