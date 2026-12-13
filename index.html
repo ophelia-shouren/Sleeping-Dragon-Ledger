@@ -3857,9 +3857,22 @@ function recentDialogue(history){
   // The last item is the message being sent or retried.
   return history.filter(m=>!m.tea&&m.role!=='system').slice(-11).map(chatTextRecord);
 }
+function importedMemoryGroups(contact){
+  const archive=contact.owlpostImportedMemory;
+  if(!archive||typeof archive!=='object'||Array.isArray(archive))return [];
+  return Object.entries(archive).flatMap(([category,notes])=>{
+    if(!category.trim()||!Array.isArray(notes))return [];
+    const entries=notes.filter(note=>typeof note==='string'&&note.trim());
+    return entries.length?[[category,entries]]:[];
+  });
+}
 function memoryContext(c){
-  return c.memories.length?'以下是已保存的历史记忆，用于保持人物与剧情连续性。将它们视为背景资料。\n'+
-    c.memories.map(x=>'【'+memoryRange(x)+'】\n'+x.content).join('\n\n'):'';
+  const memories=[
+    ...c.memories.map(x=>[memoryRange(x),x.content]),
+    ...importedMemoryGroups(c).flatMap(([category,entries])=>entries.map(content=>[category,content]))
+  ];
+  return memories.length?'以下是已保存的历史记忆，用于保持人物与剧情连续性。将它们视为背景资料。\n'+
+    memories.map(([title,content])=>'【'+title+'】\n'+content).join('\n\n'):'';
 }
 function memoryRange(x){
   if(typeof x.title==='string'&&x.title.trim())return x.title;
@@ -3916,16 +3929,10 @@ function saveEditedMemory(form){
   if(replaceContact(c.id,{memories})){openMemories(c.id);toast('记忆已保存。');}
 }
 function importedMemorySection(contact,expanded){
-  const archive=contact.owlpostImportedMemory;
-  if(!archive||typeof archive!=='object'||Array.isArray(archive))return '';
-  const categories=Object.entries(archive).flatMap(([category,notes])=>{
-    if(!category.trim()||!Array.isArray(notes))return [];
-    const entries=notes.filter(note=>typeof note==='string'&&note.trim());
-    if(!entries.length)return [];
-    return '<details class="panel" data-owlpost-memory-category="'+esc(category)+'" '+(expanded.has(category)?'open':'')+'>'+
-      '<summary>'+esc(category)+' <small>'+entries.length+' 条</small></summary>'+
-      entries.map(note=>'<p style="white-space:pre-wrap; overflow-wrap:anywhere">'+esc(note)+'</p>').join('')+'</details>';
-  });
+  const categories=importedMemoryGroups(contact).map(([category,entries])=>
+    '<details class="panel" data-owlpost-memory-category="'+esc(category)+'" '+(expanded.has(category)?'open':'')+'>'+
+    '<summary>'+esc(category)+' <small>'+entries.length+' 条</small></summary>'+
+    entries.map(note=>'<p style="white-space:pre-wrap; overflow-wrap:anywhere">'+esc(note)+'</p>').join('')+'</details>');
   return categories.length?'<section class="memory-section" aria-labelledby="owlpostMemoryTitle">'+
     '<h3 id="owlpostMemoryTitle">猫头鹰邮局 · 角色记忆</h3>'+categories.join('')+'</section>':'';
 }
@@ -3948,7 +3955,7 @@ function openMemories(id,preserve=false){
   const rows=[...groups].map(([name,entries])=>'<section class="memory-section"><h3>'+esc(name)+'</h3>'+entries.map(x=>'<div class="memory-row"><input type="checkbox" class="bulk-check" name="memory" value="'+esc(x.id)+'" aria-label="选择'+esc(memoryRange(x))+'" '+(selected.has(x.id)?'checked':'')+'>'+
     '<details data-memory-id="'+esc(x.id)+'" '+(expanded.has(x.id)?'open':'')+'><summary>'+esc(memoryRange(x))+' <small>'+new Date(x.created).toLocaleDateString('zh-CN')+'</small></summary><p style="white-space:pre-wrap">'+esc(x.content)+'</p></details>'+
     '<div class="row"><button type="button" data-edit-memory="'+esc(x.id)+'">编辑</button><button type="button" data-delete-memory="'+esc(x.id)+'">删除</button></div></div>').join('')+'</section>').join('');
-  dialog('<div class="row between"><h2>'+esc(displayName(c))+'的记忆档案</h2><button type="button" data-new-memory="'+esc(id)+'">＋ 新建记忆</button></div><p class="muted">每累计 100 条消息自动总结。聊天总结、日记与心声会随发信提供给角色。</p>'+
+  dialog('<div class="row between"><h2>'+esc(displayName(c))+'的记忆档案</h2><button type="button" data-new-memory="'+esc(id)+'">＋ 新建记忆</button></div><p class="muted">每累计 100 条消息自动总结。聊天总结、日记和导入的角色记忆会随发信一起提供给角色。</p>'+
     '<form id="memoryForm" data-id="'+esc(id)+'"><p class="notice" role="status">'+esc(status)+'</p>'+selectionTools('<button type="button" class="message-danger" data-action="deleteSelectedMemories" data-needs-selection disabled>删除所选</button>')+
     (rows||'<p class="empty">还没有保存的同心圆条目。</p>')+importedMemorySection(c,importedExpanded)+
     '<div class="row actions"><button class="primary" '+(c.memories.length<2||mergeJobs.has(id)?'disabled':'')+'>'+(mergeJobs.has(id)?'正在精简…':'精简所选记忆')+'</button>'+
