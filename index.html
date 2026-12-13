@@ -3915,11 +3915,26 @@ function saveEditedMemory(form){
   const memories=existing?c.memories.map(x=>x.id===entryId?entry:x):[entry,...c.memories];
   if(replaceContact(c.id,{memories})){openMemories(c.id);toast('记忆已保存。');}
 }
+function importedMemorySection(contact,expanded){
+  const archive=contact.owlpostImportedMemory;
+  if(!archive||typeof archive!=='object'||Array.isArray(archive))return '';
+  const categories=Object.entries(archive).flatMap(([category,notes])=>{
+    if(!category.trim()||!Array.isArray(notes))return [];
+    const entries=notes.filter(note=>typeof note==='string'&&note.trim());
+    if(!entries.length)return [];
+    return '<details class="panel" data-owlpost-memory-category="'+esc(category)+'" '+(expanded.has(category)?'open':'')+'>'+
+      '<summary>'+esc(category)+' <small>'+entries.length+' 条</small></summary>'+
+      entries.map(note=>'<p style="white-space:pre-wrap; overflow-wrap:anywhere">'+esc(note)+'</p>').join('')+'</details>';
+  });
+  return categories.length?'<section class="memory-section" aria-labelledby="owlpostMemoryTitle">'+
+    '<h3 id="owlpostMemoryTitle">猫头鹰邮局 · 角色记忆</h3>'+categories.join('')+'</section>':'';
+}
 function openMemories(id,preserve=false){
   const c=contact(id);if(!c)return;
   const old=preserve?$('memoryForm'):null;
   const selected=new Set(old?[...old.querySelectorAll('input:checked')].map(x=>x.value):[]);
   const expanded=new Set(old?[...old.querySelectorAll('details[open]')].map(x=>x.dataset.memoryId):[]);
+  const importedExpanded=new Set(old?[...$('dialog').querySelectorAll('[data-owlpost-memory-category][open]')].map(x=>x.dataset.owlpostMemoryCategory):[]);
   const scroll=old?$('dialog').scrollTop:0;
   const count=c.messages.length-c.memoryCursor;
   const sharedPending=state.sharedMemoryQueue.filter(t=>t.targets.includes(c.id)).length;
@@ -3933,9 +3948,9 @@ function openMemories(id,preserve=false){
   const rows=[...groups].map(([name,entries])=>'<section class="memory-section"><h3>'+esc(name)+'</h3>'+entries.map(x=>'<div class="memory-row"><input type="checkbox" class="bulk-check" name="memory" value="'+esc(x.id)+'" aria-label="选择'+esc(memoryRange(x))+'" '+(selected.has(x.id)?'checked':'')+'>'+
     '<details data-memory-id="'+esc(x.id)+'" '+(expanded.has(x.id)?'open':'')+'><summary>'+esc(memoryRange(x))+' <small>'+new Date(x.created).toLocaleDateString('zh-CN')+'</small></summary><p style="white-space:pre-wrap">'+esc(x.content)+'</p></details>'+
     '<div class="row"><button type="button" data-edit-memory="'+esc(x.id)+'">编辑</button><button type="button" data-delete-memory="'+esc(x.id)+'">删除</button></div></div>').join('')+'</section>').join('');
-  dialog('<div class="row between"><h2>'+esc(displayName(c))+'的记忆档案</h2><button type="button" data-new-memory="'+esc(id)+'">＋ 新建记忆</button></div><p class="muted">每累计 100 条消息自动总结。已保存的记忆会随每次发信提供给角色。</p>'+
+  dialog('<div class="row between"><h2>'+esc(displayName(c))+'的记忆档案</h2><button type="button" data-new-memory="'+esc(id)+'">＋ 新建记忆</button></div><p class="muted">每累计 100 条消息自动总结。聊天总结、日记与心声会随发信提供给角色。</p>'+
     '<form id="memoryForm" data-id="'+esc(id)+'"><p class="notice" role="status">'+esc(status)+'</p>'+selectionTools('<button type="button" class="message-danger" data-action="deleteSelectedMemories" data-needs-selection disabled>删除所选</button>')+
-    (rows||'<p class="empty">还没有保存的记忆。</p>')+
+    (rows||'<p class="empty">还没有保存的同心圆条目。</p>')+importedMemorySection(c,importedExpanded)+
     '<div class="row actions"><button class="primary" '+(c.memories.length<2||mergeJobs.has(id)?'disabled':'')+'>'+(mergeJobs.has(id)?'正在精简…':'精简所选记忆')+'</button>'+
     (sharedPending?'<button type="button" data-retry-shared-memory>重试茶叙与群聊记忆</button>':'')+(count>=memoryBatchSize&&!memoryJobs.has(id)?'<button type="button" data-retry-memory="'+esc(id)+'">重试自动总结</button>':'')+
     '<button type="button" data-action="close">关闭</button></div><p class="muted">精简会用摘要替换所选条目。同选日记与心声和聊天总结时，两类会分别精简。删除记忆会保留原聊天记录。</p></form>');
