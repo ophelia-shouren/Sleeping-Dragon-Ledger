@@ -2930,6 +2930,7 @@ function startConversationPress(target,id,x,y,touch=false){
   if(!entry||(!touch&&!entry.inside))return;
   const press={...entry,id,x,y,touch,held:false,dragging:false,drop:null};
   conversationPress=press;
+  if(touch)document.addEventListener('touchmove',moveTouchedConversation,{passive:false});
   press.timer=setTimeout(()=>{
     if(!press.row.isConnected||deviceLocked){finishConversationPress(id,true);return;}
     press.held=true;
@@ -2958,6 +2959,7 @@ function finishConversationPress(id,cancelled=false){
   const press=conversationPress;
   if(!press||press.id!==id)return;
   conversationPress=null;clearTimeout(press.timer);
+  if(press.touch)document.removeEventListener('touchmove',moveTouchedConversation);
   press.row.classList.remove('pin-press-active');
   press.drop?.row.classList.remove('pin-drop-before','pin-drop-after');
   if(cancelled||!press.held||!press.row.isConnected||deviceLocked)return;
@@ -2983,13 +2985,13 @@ document.addEventListener('touchstart',event=>{
   const touch=event.changedTouches[0];
   startConversationPress(touch.target,'touch:'+touch.identifier,touch.clientX,touch.clientY,true);
 },{passive:true});
-document.addEventListener('touchmove',event=>{
+function moveTouchedConversation(event){
   for(const touch of event.changedTouches){
     const id='touch:'+touch.identifier;
     if(conversationPress?.id===id&&conversationPress.held&&event.cancelable)event.preventDefault();
     moveConversationPress(id,touch.clientX,touch.clientY);
   }
-},{passive:false});
+}
 for(const type of ['touchend','touchcancel'])document.addEventListener(type,event=>{
   for(const touch of event.changedTouches){
     const id='touch:'+touch.identifier;
@@ -3039,11 +3041,16 @@ function chat(){
   const mode=localConfig(c).mode,ai=mode==='ai',session=localSession(c);
   const busy=ai&&threads.has(c.id),name=displayName(c),prefs=chatDisplay(c);
   const typing=busy||(mode==='cards'&&localRuns.has(c.id));
-  const now=Date.now(),selected=messageSelection(c,mode,session.messages);
-  const history=chatHistoryWindow(session.messages,privateChatPage);
+  const selected=messageSelection(c,mode,session.messages);
   return (state.skin==='astral'?astralChatRoster(c):'')+'<section class="panel chat-thread"><div class="chat-top"><button data-action="contacts" aria-label="返回通讯录">‹</button>'+avatarButton(c.id,c,{edit:true,poke:mode==='cards'})+'<div class="chat-name"><h2>'+esc(name)+'</h2>'+(mode==='cards'?cardPackStatusMarkup(c):'')+'</div>'+passiveAvatar(chatUser,'user-avatar')+'<div class="chat-tools"><button class="star-button" data-action="chatDirectory" aria-label="打开私聊设置" title="私聊设置">★</button></div></div>'+
-    messageActionBar(selected)+'<div id="messages" class="messages">'+
-    (history.start?'<div class="chat-history-page"><button type="button" data-action="olderChatPage">查看更早的消息</button></div>':'')+
+    messageActionBar(selected)+'<div id="messages" class="messages" tabindex="-1">'+privateChatHistory(c,mode,session,prefs,selected,typing)+'</div>'+
+    (ai&&c.provider!=='kindroid'&&!busy&&!lock&&c.messages.at(-1)?.role==='user'?'<div class="notice">'+esc(replyErrors.has(c.id)?'上一封信未收到回信。':'上一封信尚无回信。')+' <button data-action="retry">重试回信</button></div>':'')+
+    (mysteryChatBlocked([c.id])?'<p class="notice" role="status">绑定世界书已关闭。重新启用后可继续聊天。</p>':lock?teaLockNotice(lock):'<form id="chatForm"><label>写信<textarea data-draft="'+esc(c.id)+'" name="message" placeholder="写给你的角色…">'+esc(session.draft)+'</textarea></label>'+quoteDraft(c.id,mode)+chatAttachments(c,busy)+'</form>')+'</section>';
+}
+function privateChatHistory(c,mode,session,prefs,selected,typing){
+  const now=Date.now(),ai=mode==='ai',name=displayName(c),chatUser={...appearance('user'),name:'你',nickname:''};
+  const history=chatHistoryWindow(session.messages,privateChatPage);
+  return (history.start?'<div class="chat-history-page"><button type="button" data-action="olderChatPage">查看更早的消息</button></div>':'')+
     (history.messages.length?history.messages.map((x,offset)=>{
       const i=history.start+offset;
       if(mode==='keyword'&&replyPending(x,now))return typingBubble(c);
@@ -3063,9 +3070,21 @@ function chat(){
           layout.name+(j===0?quoteMarkup(x.quote):'')+(x.readerExcerpt?readerExcerptCard(x.readerExcerpt):x.storyForward?forwardedStoryCard(x):card?renderChatCard(card):'<p>'+esc(part)+(last&&x.role==='assistant'&&mode==='ai'&&translationAvailable(c)&&!selected?kindroidTranslationStar(c,x,i):'')+'</p>')+
           (last?image+cardVoiceMarkup(x):'')+(last&&x.role==='assistant'&&mode==='ai'&&translationAvailable(c)&&!selected?kindroidTranslationMarkup(c,x,i):'')+layout.time+'</article></div>';
       }).join('');
-    }).join(''):'<div class="empty">✧　还没有来信。写下你的第一封信吧。</div>')+(history.current?'<div class="chat-history-page"><button type="button" data-action="newerChatPage">查看较新的消息</button><button type="button" data-action="latestChatPage">回到最新</button></div>':typing?typingBubble(c,prefs.showName,ai?chatStreamPreviews.get(c.id):undefined):'')+'</div>'+
-    (ai&&c.provider!=='kindroid'&&!busy&&!lock&&c.messages.at(-1)?.role==='user'?'<div class="notice">'+esc(replyErrors.has(c.id)?'上一封信未收到回信。':'上一封信尚无回信。')+' <button data-action="retry">重试回信</button></div>':'')+
-    (mysteryChatBlocked([c.id])?'<p class="notice" role="status">绑定世界书已关闭。重新启用后可继续聊天。</p>':lock?teaLockNotice(lock):'<form id="chatForm"><label>写信<textarea data-draft="'+esc(c.id)+'" name="message" placeholder="写给你的角色…">'+esc(session.draft)+'</textarea></label>'+quoteDraft(c.id,mode)+chatAttachments(c,busy)+'</form>')+'</section>';
+    }).join(''):'<div class="empty">✧　还没有来信。写下你的第一封信吧。</div>')+(history.current?'<div class="chat-history-page"><button type="button" data-action="newerChatPage">查看较新的消息</button><button type="button" data-action="latestChatPage">回到最新</button></div>':typing?typingBubble(c,prefs.showName,mode==='ai'?chatStreamPreviews.get(c.id):undefined):'');
+}
+function changePrivateChatHistory(c,action,keyboard){
+  const feed=$('messages'),mode=localConfig(c).mode,session=localSession(c);
+  if(!feed)return;
+  const current=chatHistoryWindow(session.messages,privateChatPage).current;
+  const next=action==='latestChatPage'?0:current+(action==='olderChatPage'?1:-1);
+  privateChatPage=chatHistoryWindow(session.messages,next).current;
+  if(privateChatPage===current)return;
+  const selected=messageSelection(c,mode,session.messages);
+  const typing=mode==='ai'?threads.has(c.id):mode==='cards'&&localRuns.has(c.id);
+  feed.innerHTML=privateChatHistory(c,mode,session,chatDisplay(c),selected,typing);
+  feed.scrollTop=action==='newerChatPage'&&privateChatPage?0:feed.scrollHeight;
+  if(keyboard)feed.focus({preventScroll:true});
+  scheduleTypingReveal();
 }
 function cards(){
   const roles=state.contacts.map(c=>'<button class="persona-tile" data-card="'+esc(c.id)+'">'+avatarMarkup(c)+'<span><strong>'+esc(displayName(c))+'</strong></span></button>').join('');
@@ -6499,7 +6518,10 @@ function chatBubbleParts(message,prefs){
   const content=message.content;
   if(message.storyForward||message.role==='assistant'&&!prefs.split)return [content];
   const lines=content.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
-  if(message.role==='user')return lines.length?lines:[''];
+  if(message.role==='user'){
+    const maxUserBubbles=8;
+    return lines.length>maxUserBubbles?[...lines.slice(0,maxUserBubbles-1),lines.slice(maxUserBubbles-1).join('\n')]:lines.length?lines:[''];
+  }
   const titleDot=/\b(?:Mr|Mrs|Ms|Miss|Mx|Dr|Prof|Rev|Sr|Jr|St)\.(?=[ \t]*\p{L})/giu;
   const placeholder='\uE000';
   const parts=lines.flatMap(line=>{
@@ -8616,11 +8638,7 @@ document.addEventListener('click',e=>{
     case 'olderChatPage':case 'newerChatPage':case 'latestChatPage':{
       const c=contact(activeContact);
       if(!c||page!=='chat')break;
-      const current=chatHistoryWindow(localSession(c).messages,privateChatPage).current;
-      const next=d.action==='latestChatPage'?0:current+(d.action==='olderChatPage'?1:-1);
-      privateChatPage=chatHistoryWindow(localSession(c).messages,next).current;
-      render();
-      if(d.action==='newerChatPage'&&privateChatPage)$('messages').scrollTop=0;
+      changePrivateChatHistory(c,d.action,e.detail===0);
       break;
     }
     case 'cancelShare':pendingShare='';render();break;
