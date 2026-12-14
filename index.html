@@ -4319,7 +4319,7 @@ function openSharedGroupMemory(id){
 }
 const memoryBatchSize=100;
 const memoryJobs=new Map(), pausedMemoryJobs=new Set(), mergeJobs=new Set(), memoryErrors=new Map();
-const memoryDefaults=()=>({memories:[],memoryCursor:0});
+const memoryDefaults=()=>({memories:[],memoryCursor:0,memoryAutoSummary:true});
 
 function validMemories(contact){
   const list=contact.memories;
@@ -4429,7 +4429,9 @@ function openMemories(id,preserve=false){
   const scroll=old?$('dialog').scrollTop:0;
   const count=c.messages.length-c.memoryCursor;
   const sharedPending=state.sharedMemoryQueue.filter(t=>t.targets.includes(c.id)).length;
+  const autoSummary=c.memoryAutoSummary!==false;
   const status=memoryJobs.has(id)?'正在总结聊天…':
+    !autoSummary?'自动总结已关闭。'+(memoryErrors.get(id)||''):
     pausedMemoryJobs.has(id)&&count>=memoryBatchSize?'已停止自动总结。可以手动重试。':
     sharedPending?'有 '+sharedPending+' 项茶叙或群聊记忆待总结。':
     memoryErrors.get(id)||(count>=memoryBatchSize?'有聊天等待总结。':'下一份自动记忆：'+count+' / '+memoryBatchSize+' 条');
@@ -4444,11 +4446,12 @@ function openMemories(id,preserve=false){
     '<details data-memory-id="'+esc(x.id)+'" '+(expanded.has(x.id)?'open':'')+'><summary>'+esc(memoryRange(x))+' <small>'+memoryDateFormat.format(x.created)+'</small></summary></details>'+
     '<div class="row"><button type="button" data-edit-memory="'+esc(x.id)+'">编辑</button><button type="button" data-delete-memory="'+esc(x.id)+'">删除</button></div></div>').join('')+'</section>').join('');
   dialog('<div class="row between"><h2>'+esc(displayName(c))+'的记忆档案</h2><button type="button" data-new-memory="'+esc(id)+'">＋ 新建记忆</button></div><p class="muted">每累计 100 条消息自动总结。聊天总结、日记和导入的角色记忆会随发信一起提供给角色。</p>'+
-    '<form id="memoryForm" data-id="'+esc(id)+'"><p class="notice" role="status">'+esc(status)+'</p>'+selectionTools('<button type="button" class="message-danger" data-action="deleteSelectedMemories" data-needs-selection disabled>删除所选</button>')+
+    '<form id="memoryForm" data-id="'+esc(id)+'">'+storyToggle('memoryAutoSummary','自动总结',autoSummary)+
+    '<p class="notice" role="status">'+esc(status)+'</p>'+selectionTools('<button type="button" class="message-danger" data-action="deleteSelectedMemories" data-needs-selection disabled>删除所选</button>')+
     (rows||'<p class="empty">还没有保存的同心圆条目。</p>')+importedMemorySection([...imported],importedExpanded)+
     '<div class="row actions"><button class="primary" '+(c.memories.length<2||mergeJobs.has(id)?'disabled':'')+'>'+(mergeJobs.has(id)?'正在精简…':'精简所选记忆')+'</button>'+
     (sharedPending?'<button type="button" data-retry-shared-memory>重试茶叙与群聊记忆</button>':'')+(memoryJobs.has(id)?'<button type="button" data-stop-memory="'+esc(id)+'">停止总结</button>':
-      count>=memoryBatchSize?'<button type="button" data-retry-memory="'+esc(id)+'">重试自动总结</button>':'')+
+      count>=memoryBatchSize?'<button type="button" data-retry-memory="'+esc(id)+'">'+(autoSummary?'重试自动总结':'手动总结')+'</button>':'')+
     '<button type="button" data-action="close">关闭</button></div><p class="muted">精简会用摘要替换所选条目。同选日记与心声和聊天总结时，两类会分别精简。删除记忆会保留原聊天记录。</p></form>');
   const bodies=new Map(c.memories.map(entry=>[entry.id,entry.content]));
   for(const details of $('memoryForm').querySelectorAll('details')){
@@ -4471,7 +4474,24 @@ function openMemories(id,preserve=false){
     loadBody();
   }
   $('dialog').scrollTop=scroll;
-  syncFormSelection($('memoryForm'));
+  const form=$('memoryForm');
+  const toggle=form.elements.memoryAutoSummary;
+  toggle.disabled=memoryJobs.get(id)?.signal.aborted===true;
+  toggle.onchange=()=>{
+    const current=contact(id);
+    if(deviceLocked||!current||!replaceContact(id,{memoryAutoSummary:toggle.checked})){
+      toggle.checked=current?.memoryAutoSummary!==false;return;
+    }
+    if(toggle.checked){
+      pausedMemoryJobs.delete(id);
+      void summarizeMemories(id);
+    }else{
+      memoryErrors.delete(id);
+      stopMemorySummary(id);
+    }
+    syncMemoryView(id);
+  };
+  syncFormSelection(form);
 }
 async function requestMemory(c,records,merge=false,signal){
   const preset=profileFor(c);
@@ -4495,7 +4515,7 @@ async function summarizeMemories(id,retry=false){
   if(memoryJobs.has(id)||deviceLocked||(!retry&&pausedMemoryJobs.has(id)))return;
   const first=contact(id);
   if(first?.provider==='kindroid')return;
-  if(!first||localConfig(first).mode!=='ai'||first.messages.length-first.memoryCursor<memoryBatchSize)return;
+  if(!first||(!retry&&first.memoryAutoSummary===false)||localConfig(first).mode!=='ai'||first.messages.length-first.memoryCursor<memoryBatchSize)return;
   pausedMemoryJobs.delete(id);
   const controller=new AbortController();
   const {signal}=controller;
@@ -4503,7 +4523,7 @@ async function summarizeMemories(id,retry=false){
   try{
     while(!deviceLocked&&!signal.aborted){
       const c=contact(id);
-      if(!c||localConfig(c).mode!=='ai'||c.messages.length-c.memoryCursor<memoryBatchSize)break;
+      if(!c||(!retry&&c.memoryAutoSummary===false)||localConfig(c).mode!=='ai'||c.messages.length-c.memoryCursor<memoryBatchSize)break;
       const from=c.memoryCursor,to=from+memoryBatchSize;
       const batch=c.messages.slice(from,to);
       const records=batch.filter(m=>!m.tea).map(chatTextRecord);
@@ -4520,7 +4540,7 @@ async function summarizeMemories(id,retry=false){
       if(!replaceContact(id,{memories:content?[...latest.memories,entry]:latest.memories,memoryCursor:to}))throw Error('记忆写入失败，请检查本机存储。');
     }
   }catch(e){
-    if(!pausedMemoryJobs.has(id))memoryErrors.set(id,'自动总结失败。'+(e instanceof SyntaxError?'接口回复格式无效。':e.message||''));
+    if(!pausedMemoryJobs.has(id))memoryErrors.set(id,(retry&&first.memoryAutoSummary===false?'手动总结失败。':'自动总结失败。')+(e instanceof SyntaxError?'接口回复格式无效。':e.message||''));
   }
   finally{memoryJobs.delete(id);syncMemoryView(id);}
 }
@@ -7702,7 +7722,7 @@ function validate(data){
     Array.isArray(c.messages)&&c.messages.every(x=>x&&['user','assistant','system'].includes(x.role)&&string(x.content)))||!unique(result.contacts)||
     !Array.isArray(result.worlds)||!result.worlds.every(x=>x&&['id','title','group','content'].every(k=>string(x[k]))&&typeof x.enabled==='boolean')||!unique(result.worlds))throw Error('通讯录或世界书存档无效');
   result.pinnedConversations=validConversationPins(result.pinnedConversations,result);
-  result.contacts=result.contacts.map(c=>({...memoryDefaults(),...c,language:string(c.language)&&c.language.trim()?c.language.slice(0,40):'中文',translationEnabled:c.translationEnabled===true,autoTranslate:c.autoTranslate===true,speechRules:string(c.speechRules)?c.speechRules.slice(0,2000):'',relationship:string(c.relationship)?c.relationship:''}));
+  result.contacts=result.contacts.map(c=>({...memoryDefaults(),...c,memoryAutoSummary:c.memoryAutoSummary!==false,language:string(c.language)&&c.language.trim()?c.language.slice(0,40):'中文',translationEnabled:c.translationEnabled===true,autoTranslate:c.autoTranslate===true,speechRules:string(c.speechRules)?c.speechRules.slice(0,2000):'',relationship:string(c.relationship)?c.relationship:''}));
   if(typeof result.streamReplies!=='boolean'||!result.contacts.every(c=>validateChatModes(localConfig(c))))throw Error('聊天模式存档无效');
   if(!result.contacts.every(validMemories))throw Error('记忆档案存档无效');
   result.contacts=result.contacts.map(c=>{
