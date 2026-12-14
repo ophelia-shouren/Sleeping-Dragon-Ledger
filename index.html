@@ -4333,7 +4333,12 @@ function validMemories(contact){
 }
 function recentDialogue(history){
   // The last item is the message being sent or retried.
-  return history.filter(m=>!m.tea&&m.role!=='system').slice(-11).map(chatTextRecord);
+  const recent=[];
+  for(let index=history.length-1;index>=0&&recent.length<11;index--){
+    const message=history[index];
+    if(!message.tea&&message.role!=='system')recent.push(message);
+  }
+  return recent.reverse().map(chatTextRecord);
 }
 function importedMemoryGroups(contact){
   const archive=contact.owlpostImportedMemory;
@@ -4406,11 +4411,12 @@ function saveEditedMemory(form){
   const memories=existing?c.memories.map(x=>x.id===entryId?entry:x):[entry,...c.memories];
   if(replaceContact(c.id,{memories})){openMemories(c.id);toast('记忆已保存。');}
 }
-function importedMemorySection(contact,expanded){
-  const categories=importedMemoryGroups(contact).map(([category,entries])=>
+const memoryDateFormat=new Intl.DateTimeFormat('zh-CN');
+function importedMemorySection(groups,expanded){
+  const categories=groups.map(([category,entries])=>
     '<details class="panel" data-owlpost-memory-category="'+esc(category)+'" '+(expanded.has(category)?'open':'')+'>'+
     '<summary>'+esc(category)+' <small>'+entries.length+' 条</small></summary>'+
-    entries.map(note=>'<p style="white-space:pre-wrap; overflow-wrap:anywhere">'+esc(note)+'</p>').join('')+'</details>');
+    '</details>');
   return categories.length?'<section class="memory-section" aria-labelledby="owlpostMemoryTitle">'+
     '<h3 id="owlpostMemoryTitle">猫头鹰邮局 · 角色记忆</h3>'+categories.join('')+'</section>':'';
 }
@@ -4430,15 +4436,36 @@ function openMemories(id,preserve=false){
     if(!groups.has(name))groups.set(name,[]);
     groups.get(name).push(memory);
   }
+  const imported=new Map(importedMemoryGroups(c));
   const rows=[...groups].map(([name,entries])=>'<section class="memory-section"><h3>'+esc(name)+'</h3>'+entries.map(x=>'<div class="memory-row"><input type="checkbox" class="bulk-check" name="memory" value="'+esc(x.id)+'" aria-label="选择'+esc(memoryRange(x))+'" '+(selected.has(x.id)?'checked':'')+'>'+
-    '<details data-memory-id="'+esc(x.id)+'" '+(expanded.has(x.id)?'open':'')+'><summary>'+esc(memoryRange(x))+' <small>'+new Date(x.created).toLocaleDateString('zh-CN')+'</small></summary><p style="white-space:pre-wrap">'+esc(x.content)+'</p></details>'+
+    '<details data-memory-id="'+esc(x.id)+'" '+(expanded.has(x.id)?'open':'')+'><summary>'+esc(memoryRange(x))+' <small>'+memoryDateFormat.format(x.created)+'</small></summary></details>'+
     '<div class="row"><button type="button" data-edit-memory="'+esc(x.id)+'">编辑</button><button type="button" data-delete-memory="'+esc(x.id)+'">删除</button></div></div>').join('')+'</section>').join('');
   dialog('<div class="row between"><h2>'+esc(displayName(c))+'的记忆档案</h2><button type="button" data-new-memory="'+esc(id)+'">＋ 新建记忆</button></div><p class="muted">每累计 100 条消息自动总结。聊天总结、日记和导入的角色记忆会随发信一起提供给角色。</p>'+
     '<form id="memoryForm" data-id="'+esc(id)+'"><p class="notice" role="status">'+esc(status)+'</p>'+selectionTools('<button type="button" class="message-danger" data-action="deleteSelectedMemories" data-needs-selection disabled>删除所选</button>')+
-    (rows||'<p class="empty">还没有保存的同心圆条目。</p>')+importedMemorySection(c,importedExpanded)+
+    (rows||'<p class="empty">还没有保存的同心圆条目。</p>')+importedMemorySection([...imported],importedExpanded)+
     '<div class="row actions"><button class="primary" '+(c.memories.length<2||mergeJobs.has(id)?'disabled':'')+'>'+(mergeJobs.has(id)?'正在精简…':'精简所选记忆')+'</button>'+
     (sharedPending?'<button type="button" data-retry-shared-memory>重试茶叙与群聊记忆</button>':'')+(count>=memoryBatchSize&&!memoryJobs.has(id)?'<button type="button" data-retry-memory="'+esc(id)+'">重试自动总结</button>':'')+
     '<button type="button" data-action="close">关闭</button></div><p class="muted">精简会用摘要替换所选条目。同选日记与心声和聊天总结时，两类会分别精简。删除记忆会保留原聊天记录。</p></form>');
+  const bodies=new Map(c.memories.map(entry=>[entry.id,entry.content]));
+  for(const details of $('memoryForm').querySelectorAll('details')){
+    const category=details.dataset.owlpostMemoryCategory;
+    const notes=category===undefined?[bodies.get(details.dataset.memoryId)]:imported.get(category);
+    function loadBody(){
+      if(!details.open)return;
+      const body=document.createDocumentFragment();
+      for(const note of notes){
+        const paragraph=document.createElement('p');
+        paragraph.style.whiteSpace='pre-wrap';
+        paragraph.style.overflowWrap='anywhere';
+        paragraph.textContent=note;
+        body.append(paragraph);
+      }
+      details.append(body);
+      details.removeEventListener('toggle',loadBody);
+    }
+    details.addEventListener('toggle',loadBody);
+    loadBody();
+  }
   $('dialog').scrollTop=scroll;
   syncFormSelection($('memoryForm'));
 }
@@ -6039,6 +6066,83 @@ function refreshBillReplies(id){
   if(next!==state)commit(next);
 }
 
+const chatImportUndoDB='sleeping-dragon-chat-import-undo';
+function chatImportSnapshot(token,action,messages){
+  return new Promise((resolve,reject)=>{
+    const open=indexedDB.open(chatImportUndoDB,1);
+    open.onupgradeneeded=()=>open.result.createObjectStore('snapshots');
+    open.onerror=()=>reject(open.error);
+    open.onsuccess=()=>{
+      const db=open.result;
+      try{
+        const tx=db.transaction('snapshots',action==='get'?'readonly':'readwrite');
+        const store=tx.objectStore('snapshots');
+        const request=action==='put'?store.put(messages,token):store[action](token);
+        tx.oncomplete=()=>{db.close();resolve(request.result);};
+        tx.onabort=()=>{db.close();reject(tx.error||Error('撤回记录存储失败。'));};
+      }catch(error){db.close();reject(error);}
+    };
+  });
+}
+function discardChatImportUndo(entry){
+  if(entry)void chatImportSnapshot(entry.token,'delete').catch(error=>console.warn('撤回记录清理失败',error));
+}
+function patchImportedChat(c,mode,patch,chatImportUndo){
+  const next=mode==='ai'?{...c,...patch}:{...c,chatModes:{
+    ...localConfig(c),[mode]:{...localConfig(c)[mode],...patch}
+  }};
+  return commit({...state,chatImportUndo,contacts:state.contacts.map(person=>person===c?next:person)});
+}
+function showChatImportUndoNotice(message){
+  dialog('<h2>无法撤回导入</h2><p role="status">'+esc(message)+'</p>'+
+    '<div class="row"><button type="button" class="primary" data-action="chatDirectory">知道了</button></div>');
+}
+function confirmChatImportUndo(){
+  const c=contact(activeContact),entry=state.chatImportUndo;
+  if(!c||entry?.id!==c.id||entry.mode!==localConfig(c).mode){
+    showChatImportUndoNotice('当前聊天模式没有可撤回的最近一次聊天记录导入。');return;
+  }
+  if(messageBusy(c,entry.mode)){
+    showChatImportUndoNotice('聊天或记忆正在更新，请稍后重试。');return;
+  }
+  dialog('<h2>确认撤回上次导入？</h2><p>聊天记录将恢复到上一次导入前。导入之后新增或编辑的消息也会回到导入前的状态。</p>'+
+    '<form id="chatImportUndoForm"><div class="row"><button type="button" data-action="chatDirectory" autofocus>取消</button>'+
+    '<button type="submit" class="archive-danger">确认撤回</button></div></form>');
+  $('chatImportUndoForm').entry=entry;
+}
+async function submitChatImportUndo(form){
+  if(form.dataset.busy)return;
+  form.dataset.busy='true';
+  const button=form.querySelector('[type="submit"]');
+  button.disabled=true;
+  try{
+    const entry=form.entry;
+    const messages=await chatImportSnapshot(entry.token,'get');
+    if(!form.isConnected||deviceLocked)return;
+    const c=contact(activeContact);
+    if(!Array.isArray(messages)||state.chatImportUndo!==entry||c?.id!==entry.id||localConfig(c).mode!==entry.mode){
+      showChatImportUndoNotice('这次导入已无法撤回。');return;
+    }
+    if(messageBusy(c,entry.mode)){
+      showChatImportUndoNotice('聊天或记忆正在更新，请稍后重试。');return;
+    }
+    let patch={messages};
+    if(entry.mode==='ai'){
+      let index=0;
+      const end=Math.min(c.memoryCursor,messages.length);
+      while(index<end&&JSON.stringify(messages[index])===JSON.stringify(c.messages[index]))index++;
+      patch={...patch,...memoryAfterMessageChange(c,index)};
+    }
+    if(!patchImportedChat(c,entry.mode,patch,null))return;
+    discardChatImportUndo(entry);
+    chatQuotes.delete(quoteKey(c.id,entry.mode));
+    if(entry.mode==='ai'){replyErrors.delete(c.id);memoryErrors.delete(c.id);}
+    selection=null;privateChatPage=0;
+    render();openChatDirectory();toast('已恢复到上一次导入前的聊天记录。');
+  }catch{
+    if(form.isConnected&&!deviceLocked)showChatImportUndoNotice('无法读取撤回记录，请重试。');
+  }finally{delete form.dataset.busy;button.disabled=false;}
+}
 function chatHistoryDialog(importing){
   const c=contact(activeContact);if(!c)return;
   const mode=localConfig(c).mode;
@@ -6187,6 +6291,37 @@ function storedZipBlob(entries,type){
   end.setUint32(0,0x06054b50,true);end.setUint16(8,entries.length,true);end.setUint16(10,entries.length,true);end.setUint32(12,centralSize,true);end.setUint32(16,offset,true);
   return new Blob([...parts,...directory,end.buffer],{type});
 }
+function newChatHistoryRows(previous,rows){
+  if(!previous.length)return rows;
+  const signatures=new Map();
+  function identify(message){
+    const {role,content,image,caption,voice,quote,tea,storyForward,readerExcerpt,chatCard,gameResult}=message;
+    const key=JSON.stringify([role,content.replace(/\r\n/g,'\n'),image,caption,voice,quote,tea,storyForward,readerExcerpt,chatCard,gameResult]);
+    if(!signatures.has(key))signatures.set(key,signatures.size);
+    return {id:signatures.get(key),time:Number.isFinite(message.sentAt)?message.sentAt:undefined};
+  }
+  const existing=previous.map(message=>replyPending(message)?null:identify(message));
+  const incoming=rows.map(identify);
+  const timedKey=({id,time})=>id+':'+time;
+  const timed=new Set(existing.filter(message=>message?.time!==undefined).map(timedKey));
+  const matches=new Set();
+  const sequenceKey=(a,b,c)=>a.id+':'+b.id+':'+c.id;
+  for(let i=2;i<existing.length;i++){
+    const [a,b,c]=[existing[i-2],existing[i-1],existing[i]];
+    if(a&&b&&c&&(a.id!==b.id||b.id!==c.id))matches.add(sequenceKey(a,b,c));
+  }
+  const duplicates=new Set();
+  for(let i=0;i<incoming.length;i++){
+    const c=incoming[i];
+    if(c.time!==undefined&&timed.has(timedKey(c)))duplicates.add(i);
+    if(i<2||c.time!==undefined)continue;
+    const a=incoming[i-2],b=incoming[i-1];
+    if(a.time===undefined&&b.time===undefined&&matches.has(sequenceKey(a,b,c))){
+      duplicates.add(i-2);duplicates.add(i-1);duplicates.add(i);
+    }
+  }
+  return rows.filter((_,index)=>!duplicates.has(index));
+}
 async function submitChatHistory(form){
   const {id,mode}=form.dataset,c=contact(id);if(!c||localConfig(c).mode!==mode)return;
   const file=form.elements.file?.files[0];
@@ -6211,10 +6346,34 @@ async function submitChatHistory(form){
     else rows=parseChatHistory(await file.text(),c);
     if(!rows.length)throw Error('文件里没有识别到可导入的聊天消息。');
     const latest=contact(id);
-    if(!form.isConnected||!latest||activeContact!==id||localConfig(latest).mode!==mode)return;
+    if(!form.isConnected||deviceLocked||!latest||activeContact!==id||localConfig(latest).mode!==mode)return;
     if(messageBusy(latest,mode))throw Error('聊天或记忆正在更新，请稍后导入。');
-    if(!confirm('将 '+rows.length+' 条消息追加到当前聊天？'))return;
-    if(patchSession(latest,mode,{messages:[...localSession(latest).messages,...rows]})){openChatDirectory();render();toast('已导入 '+rows.length+' 条消息。');}
+    const previous=localSession(latest).messages;
+    const total=rows.length;
+    rows=newChatHistoryRows(previous,rows);
+    const skipped=total-rows.length;
+    if(!rows.length){
+      toast('没有新消息可导入，已识别 '+skipped+' 条重复消息。');
+      return;
+    }
+    if(!confirm('将新增 '+rows.length+' 条消息，跳过 '+skipped+' 条重复消息。确认导入？'))return;
+    // The archive publishes the pointer only after the snapshot is safely stored.
+    const entry={id,mode,token:crypto.randomUUID()};
+    let saved=false;
+    try{
+      await chatImportSnapshot(entry.token,'put',previous);
+      const current=contact(id);
+      if(!form.isConnected||deviceLocked||activeContact!==id)return;
+      if(!current||localConfig(current).mode!==mode||localSession(current).messages!==previous||messageBusy(current,mode)){
+        throw Error('聊天记录已变化，请重新导入。');
+      }
+      const oldUndo=state.chatImportUndo;
+      saved=patchImportedChat(current,mode,{messages:[...previous,...rows]},entry);
+      if(saved){
+        discardChatImportUndo(oldUndo);
+        openChatDirectory();render();toast('已导入 '+rows.length+' 条消息。');
+      }
+    }finally{if(!saved)discardChatImportUndo(entry);}
   }finally{delete form.dataset.busy;}
 }
 function clearChatButton(count,groupId=''){
@@ -6288,7 +6447,7 @@ function openChatDirectory(){
     section('聊天模式',chatModeBar(c))+
     section('当前模型','<p class="muted private-settings-model">'+esc(profile?profile.name+' · '+profile.model:'尚未配置 API')+'</p>')+
     section('聊天显示',chatDisplaySettings(c))+
-    section('聊天记录','<div class="row"><button type="button" data-action="chatImport">导入聊天</button><button type="button" data-action="chatExport">导出聊天</button></div>')+
+    section('聊天记录','<div class="row"><button type="button" data-action="chatImport">导入聊天</button><button type="button" data-action="chatImportUndo">撤回导入</button><button type="button" data-action="chatExport">导出聊天</button></div>')+
     section('发送账单','<div class="row"><button type="button" data-share="day">今日账单</button><button type="button" data-share="week">本周账单</button><button type="button" data-share="month">本月账单</button></div>')+
     '<div class="clear-chat-row">'+clearChatButton(localSession(c).messages.length)+'</div></div></div>',true);
 }
@@ -7420,8 +7579,42 @@ const imageDefaults=()=>({url:'',key:'',model:'',generationModel:''});
 const initial = () => ({pinnedConversations:[],mysteryActive:[],userPresets:[],sharedMemoryQueue:[],sharedMemoryDone:[],sharedMemoryRecords:[],sharedMemoryCursors:{},readerMarks:[],readerOther:[],readerOtherFolders:[],readerSettings:{font:18,line:1.95,spacing:0,typeface:'serif',mode:'scroll',night:false},kindroid:{unlocked:false,key:'',aiId:''},kindroidTranslation:{preset:'',language:'简体中文'},teaSessions:[],teaLibraryFolders:{regular:[],bonus:[]},teaLibraryPlaces:{},groups:[],scenePresets:[],stories:[],storyCategories:[],moonCategories:[],customStoryStyles:[],storyFont:18,teaFont:17,opening:0, bills:[], billPresets:[], messages:[], charName:'', character:'', user:'', lore:'', profiles:[], profile:'', draft:'',heroTitle:'格兰芬多账本',heroSubtitle:'壁炉旁留着一卷羊皮纸，等你记下今天的收支。',skin:'gryffindor',skinFonts:{},charGender:'',charPersonality:'',userName:'',userGender:'',userPersonality:'',imageApi:imageDefaults(),contacts:[],worlds:[],worldPlacement:{},worldScopes:{},worldGroupSnapshots:[],streamReplies:false,userLook:userDefaults()});
 const chatDraftKey=key+'-chat-drafts';
 const pendingChatDrafts=new Map();
+const archiveJournalKey=key+'-journal';
+const archiveJournalLimit=192*1024;
+let archiveRevision='',archiveJournal='',archiveChanges=[],savedArchive,archiveChangedElsewhere=false;
 let state = initial(), storageError = '';
-try {const saved = localStorage.getItem(key); if(saved) state = validate(JSON.parse(saved));} catch(e){storageError = '本机存档读取失败。可在存档管理中导入备份。';}
+try{
+  const saved=localStorage.getItem(key);
+  archiveJournal=localStorage.getItem(archiveJournalKey)||'';
+  if(saved){
+    let raw=JSON.parse(saved);
+    archiveRevision=typeof raw.localRevision==='string'?raw.localRevision:'';
+    delete raw.localRevision;
+    try{
+      if(archiveRevision&&archiveJournal){
+        const journal=JSON.parse(archiveJournal);
+        if(journal.revision===archiveRevision){
+          applyArchiveChanges(raw,journal.changes);
+          archiveChanges=journal.changes;
+        }
+      }
+      state=validate(raw);
+    }catch(error){
+      if(!archiveJournal)throw error;
+      raw=JSON.parse(saved);
+      delete raw.localRevision;
+      state=validate(raw);
+      archiveRevision='';archiveChanges=[];
+      storageError='近期本机修改无法读取，已加载上一次完整存档。';
+    }
+    const entry=raw.chatImportUndo;
+    if(typeof entry?.token==='string'&&typeof entry.id==='string'&&Object.hasOwn(chatModeLabels,entry.mode))state.chatImportUndo=entry;
+    savedArchive=state;
+  }
+}catch{storageError='本机存档读取失败。可在存档管理中导入备份。';}
+window.addEventListener('storage',event=>{
+  if(event.storageArea===localStorage&&(event.key===null||event.key===key||event.key===archiveJournalKey))archiveChangedElsewhere=true;
+});
 try{
   const savedDrafts=JSON.parse(localStorage.getItem(chatDraftKey)||'[]');
   for(const entry of Array.isArray(savedDrafts)?savedDrafts:[]){
@@ -7535,14 +7728,115 @@ function flushChatDraft(){
   try{localStorage.setItem(chatDraftKey,JSON.stringify([...pendingChatDrafts.values()]));}
   catch{toast('草稿暂未保存，请检查浏览器存储空间或权限。');}
 }
-function commit(next){
+// History arrays are replaced on edits. Reuse their JSON across unrelated saves.
+const archiveHistoryJSON=new WeakMap();
+function serializeLocalArchive(archive){
+  function historyJSON(history){
+    let json=archiveHistoryJSON.get(history);
+    if(json===undefined){
+      json=JSON.stringify(history);
+      archiveHistoryJSON.set(history,json);
+    }
+    return json;
+  }
+  function conversationJSON({messages,...details}){
+    const memories=details.memories;
+    if(Array.isArray(memories))delete details.memories;
+    return JSON.stringify(details).slice(0,-1)+',"messages":'+historyJSON(messages)+
+      (Array.isArray(memories)?',"memories":'+historyJSON(memories):'')+'}';
+  }
+  const {contacts,groups,...details}=archive;
+  return JSON.stringify(details).slice(0,-1)+
+    ',"contacts":['+contacts.map(conversationJSON).join(',')+']'+
+    ',"groups":['+groups.map(conversationJSON).join(',')+']}';
+}
+// A short journal keeps routine changes off the full-archive write path.
+function safeArchivePath(part){
+  return typeof part==='number'?Number.isSafeInteger(part)&&part>=0:
+    typeof part==='string'&&!['__proto__','prototype','constructor','length'].includes(part);
+}
+function applyArchiveChanges(archive,changes){
+  for(const [path,operation,value] of changes){
+    if(!Array.isArray(path)||!path.length||!path.every(safeArchivePath))throw Error('无效的本机存档修改。');
+    let target=archive;
+    for(const part of path.slice(0,-1)){
+      if(!target||!Object.hasOwn(target,part))throw Error('本机存档修改缺少对应记录。');
+      target=target[part];
+    }
+    const field=path.at(-1);
+    if(operation==='set')target[field]=value;
+    else if(operation==='remove')delete target[field];
+    else if(operation==='append'&&Array.isArray(target[field])&&Array.isArray(value)){
+      for(const item of value)target[field].push(item);
+    }else throw Error('无法读取本机存档修改。');
+  }
+}
+function collectArchiveChanges(before,after,path,changes){
+  if(before===after)return true;
+  if(changes.length>=128||!path.every(safeArchivePath))return false;
+  if(Array.isArray(before)&&Array.isArray(after)){
+    if(after.length>=before.length&&before.every((value,index)=>value===after[index])){
+      if(after.length>before.length)changes.push([path,'append',after.slice(before.length)]);
+      return true;
+    }
+    if(before.length===after.length)
+      return after.every((value,index)=>value===before[index]||collectArchiveChanges(before[index],value,[...path,index],changes));
+    if(Math.max(before.length,after.length)>128)return false;
+  }else if(before&&after&&typeof before==='object'&&typeof after==='object'&&!Array.isArray(before)&&!Array.isArray(after)){
+    for(const field of new Set([...Object.keys(before),...Object.keys(after)])){
+      if(!collectArchiveChanges(before[field],after[field],[...path,field],changes))return false;
+    }
+    return true;
+  }
+  changes.push(after===undefined?[path,'remove']:[path,'set',after]);
+  return true;
+}
+function writeLocalArchive(archive,checkpoint){
+  if(archiveChangedElsewhere||(localStorage.getItem(archiveJournalKey)||'')!==archiveJournal){
+    throw Error('本机存档已在另一标签页更新，请刷新后再保存。');
+  }
+  if(!checkpoint&&archiveRevision&&savedArchive&&archiveChanges.length<256){
+    const changes=[];
+    if(collectArchiveChanges(savedArchive,archive,[],changes)){
+      // Draft input is updated in place and must be included before its separate recovery is cleared.
+      for(const {id,mode} of pendingChatDrafts.values()){
+        const index=archive.contacts.findIndex(c=>c.id===id);
+        if(index<0)continue;
+        const c=archive.contacts[index],session=mode==='ai'?c:c.chatModes?.[mode];
+        if(!session)continue;
+        const path=mode==='ai'?['contacts',index,'draft']:['contacts',index,'chatModes',mode,'draft'];
+        changes.push([path,'set',session.draft]);
+      }
+      if(!changes.length)return;
+      const combined=[...archiveChanges,...changes];
+      const journal=JSON.stringify({revision:archiveRevision,changes:combined});
+      if(journal.length<=archiveJournalLimit){
+        try{
+          localStorage.setItem(archiveJournalKey,journal);
+          archiveJournal=journal;archiveChanges=combined;
+          return;
+        }catch(error){if(error?.name!=='QuotaExceededError')throw error;}
+      }
+    }
+  }
+  const revision=crypto.randomUUID();
+  localStorage.setItem(key,serializeLocalArchive({...archive,localRevision:revision}));
+  // Older journal entries belong to the previous revision even if the page closes here.
+  archiveRevision=revision;archiveChanges=[];
+  try{localStorage.removeItem(archiveJournalKey);archiveJournal='';}catch{}
+}
+function commit(next,{checkpoint=false}={}){
   if(archiveResetting)return false;
   try{
     if(next.bills!==state.bills)next=withBillReplies(next);
     const archive=storyBodiesReady?storyIndexOnly(next):next;
-    localStorage.setItem(key,JSON.stringify(appearanceReferences.size?mapArchiveAppearance(archive,source=>appearanceReferences.get(source)||source):archive));
+    const stored=appearanceReferences.size?mapArchiveAppearance(archive,source=>appearanceReferences.get(source)||source):archive;
+    writeLocalArchive(stored,checkpoint);
+    savedArchive=stored;
   }catch(error){
-    toast(error?.name==='QuotaExceededError'?'浏览器的存档空间已满，本次修改未保存。':'存档写入失败，请检查浏览器存储空间或权限。');
+    const message=error?.name==='QuotaExceededError'?'浏览器的存档空间已满，本次修改未保存。':
+      error?.message==='本机存档已在另一标签页更新，请刷新后再保存。'?error.message:'存档写入失败，请检查浏览器存储空间或权限。';
+    toast(message);
     return false;
   }
   state=next;
@@ -7953,7 +8247,7 @@ function api(){
 function backup(){return heading('VAULT ARCHIVE','存档管理','账单、聊天、人设、世界书与已保存的 API 预设均保存在当前浏览器。')+
   '<section class="panel"><h2>设备锁</h2><p class="muted">'+(deviceConfig?'已开启 · '+(deviceConfig.delay?deviceConfig.delay+' 分钟后锁定':'立即锁定'):'尚未开启')+'</p><button data-action="deviceSettings">设备锁设置</button></section>'+
   '<section class="panel"><h2>界面字号</h2><label for="ledgerTextScale">字号比例 <output id="ledgerTextScaleValue" for="ledgerTextScale">'+ledgerTextScale+'%</output></label><input id="ledgerTextScale" type="range" min="65" max="125" step="5" value="'+ledgerTextScale+'" aria-label="界面字号比例"><p class="muted">默认 100%。番外和茶叙正文可在阅读界面单独调整。</p></section>'+
-  '<section class="panel"><h2>备份与恢复</h2><div class="row"><button class="primary" data-action="export">下载备份</button><button data-action="exportKeys">下载含 API Key 的完整备份</button></div><p id="archiveExportStatus" class="muted" role="status"></p><button type="button" id="archiveSkipStories" hidden>不导出番外</button><p class="notice">普通备份会移除 Key。完整备份以明文包含 Key，请妥善保管。清除站点数据或更换浏览器前可以先下载备份。</p><label>导入备份（将替换当前存档）<input id="archiveImport" type="file" accept=".json,application/json"></label><div class="muted" id="archiveVersion" style="margin-top:8px;text-align:right;overflow-wrap:anywhere"></div></section>'+
+  '<section class="panel"><h2>备份与恢复</h2><div class="row"><button class="primary" data-action="export">下载备份</button><button data-action="exportKeys">下载含 API Key 的完整备份</button></div><p id="archiveExportStatus" class="muted" role="status"></p><button type="button" id="archiveSkipStories" hidden>不导出番外</button><p class="notice">普通备份会移除 Key。完整备份以明文包含 Key，请妥善保管。清除站点数据或更换浏览器前可以先下载备份。</p><label>导入备份（将替换当前存档）<input id="archiveImport" type="file" accept=".json,application/json"></label><p id="archiveImportStatus" class="muted" role="status"></p><div class="muted" id="archiveVersion" style="margin-top:8px;text-align:right;overflow-wrap:anywhere"></div></section>'+
   '<section class="panel"><h2>期初余额</h2><form id="openingForm"><label>余额（元）<input name="opening" type="number" step="0.01" required value="'+state.opening/100+'"></label><button>保存期初余额</button></form></section>'+
   '<section class="panel"><h2>神秘小入口</h2><form id="mysteryEntryForm"><label>解锁字符<input type="password" name="code" required autocomplete="off" spellcheck="false" autocapitalize="none"></label><button type="submit" class="primary">确认</button><p id="mysteryEntryStatus" class="muted" role="status"></p></form></section>'+kindroidSettings()+
   '<section class="panel"><h2>格式化存档</h2><p class="muted">清空当前设备的应用存档。此操作无法撤销。</p><button type="button" class="archive-danger" data-action="formatArchive">一键格式化</button></section>';}
@@ -8078,6 +8372,7 @@ async function formatArchive(){
     localStorage.removeItem(nativeStoryKey+'-failure');
     localStorage.removeItem(chatDraftKey);
     localStorage.removeItem(key);
+    localStorage.removeItem(archiveJournalKey);
   }
   catch{archiveResetting=false;toast('清除存档失败，请检查存储权限。');return;}
   try{
@@ -8087,6 +8382,8 @@ async function formatArchive(){
       request.onerror=()=>reject(request.error);
     });
   }catch(error){console.warn('清除头像图片存储失败',error);}
+  try{if(state.chatImportUndo)await chatImportSnapshot(state.chatImportUndo.token,'delete');}
+  catch(error){console.warn('撤回记录清理失败',error);}
   location.reload();
 }
 const astralSystemDark=matchMedia('(prefers-color-scheme: dark)');
@@ -8394,6 +8691,29 @@ async function loadModels(button,image=false){
     }
   }catch(e){status.textContent=e.message;}finally{button.disabled=false;}
 }
+async function archiveFileTask(action,value){
+  let worker;
+  try{
+    worker=new Worker('./ledger-archive-worker.js');
+  }catch{/* Fall back on WebViews with workers disabled. */}
+  if(worker){
+    try{
+      const reply=await new Promise((resolve,reject)=>{
+        worker.onmessage=event=>resolve(event.data);
+        worker.onerror=reject;
+        worker.onmessageerror=reject;
+        worker.postMessage({action,value});
+      }).catch(()=>null);
+      if(reply){
+        if(reply.error)throw Error(reply.error);
+        return reply.result;
+      }
+    }finally{worker.terminate();}
+  }
+  return action==='read'
+    ?JSON.parse(await value.text())
+    :new Blob([JSON.stringify(value,null,2)],{type:'application/json'});
+}
 let archiveExporting=false;
 async function archive(includeKeys){
   if(archiveExporting)return;
@@ -8422,11 +8742,21 @@ async function archive(includeKeys){
       fallback.hidden=false;
       fallback.onclick=async()=>{
         if(archiveExporting||deviceLocked)return;
+        archiveExporting=true;
+        fallback.disabled=true;
+        for(const button of buttons)button.disabled=true;
         try{
           await downloadArchive(includeKeys,true);
           fallback.hidden=true;
           if(progress)progress.textContent='已下载不含番外的备份。';
-        }catch{toast('备份未下载，请重试。');}
+        }catch{
+          if(progress)progress.textContent='备份未下载，请重试。';
+          toast('备份未下载，请重试。');
+        }finally{
+          archiveExporting=false;
+          fallback.disabled=false;
+          for(const button of buttons)button.disabled=false;
+        }
       };
     }
   }finally{
@@ -8439,14 +8769,19 @@ async function downloadArchive(includeKeys,skipStories=false){
   const current=state;
   await readArchiveAppearance(current);
   if(deviceLocked)return;
-  const snapshot={...mapArchiveAppearance(current,portableAppearance),archiveStories:skipStories?'omitted':'included'};
+  const {chatImportUndo,...portable}=current;
+  const snapshot={...mapArchiveAppearance(portable,portableAppearance),archiveStories:skipStories?'omitted':'included'};
   if(skipStories){
     snapshot.stories=[];
     snapshot.storyCategories=[];
     snapshot.moonCategories=[];
   }
   const data=includeKeys?snapshot:{...snapshot,kindroid:{...snapshot.kindroid,key:''},imageApi:{...snapshot.imageApi,key:''},profiles:snapshot.profiles.map(x=>({...x,key:''}))};
-  const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+  const progress=$('archiveExportStatus');
+  if(progress)progress.textContent='正在生成备份…';
+  const blob=await archiveFileTask('write',data);
+  if(deviceLocked)return;
+  const url=URL.createObjectURL(blob);
   const a=document.createElement('a');a.href=url;a.download='sleeping-dragon-'+dateString()+(includeKeys?'-with-keys':'')+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),3000);
 }
 async function changeArchiveStoryBodies(articles,removed=[]){
@@ -8467,7 +8802,7 @@ function readArchiveBackup(raw){
   const skipStories=raw.archiveStories==='omitted'||(!data.stories.length&&raw.archiveStories!=='included');
   return {data,skipStories};
 }
-let archiveImporting=false;
+let archiveImporting=false,archiveReading=false;
 async function restoreArchive(data,skipStories=false){
   if(archiveImporting)return;
   if(threads.size||memoryJobs.size||mergeJobs.size||storyJob){
@@ -8499,8 +8834,9 @@ async function restoreArchive(data,skipStories=false){
     if(state!==start||threads.size||memoryJobs.size||mergeJobs.size||storyJob)throw Error('当前存档发生变化，请重试。');
     const stories=skipStories?state.stories:staged;
     const categories=skipStories?{storyCategories:state.storyCategories,moonCategories:state.moonCategories}:{};
-    if(!commit({...data,...categories,stories}))throw Error('存档写入失败，请检查存储空间或权限。');
+    if(!commit({...data,...categories,stories},{checkpoint:true}))throw Error('存档写入失败，请检查存储空间或权限。');
     published=true;
+    discardChatImportUndo(start.chatImportUndo);
     if(!skipStories&&start.stories.length){
       void changeArchiveStoryBodies([],start.stories.map(article=>article.id)).catch(error=>console.warn('旧文章正文清理失败',error));
     }
@@ -8708,6 +9044,7 @@ document.addEventListener('click',e=>{
       break;
     }
     case 'chatImport':chatHistoryDialog(true);break;
+    case 'chatImportUndo':confirmChatImportUndo();break;
     case 'chatExport':chatHistoryDialog(false);break;
     case 'chatDirectory':openChatDirectory();break;
     case 'billSelectionStart':startBillSelection();break;
@@ -8922,13 +9259,29 @@ document.addEventListener('change',async e=>{
     if(t.id==='archiveImport'&&t.files[0]){
       const file=t.files[0];
       t.value='';
-      const {data,skipStories}=readArchiveBackup(JSON.parse(await file.text()));
-      const message=skipStories
-        ?'用此备份替换当前账目、聊天和设置？本机番外、月匣卡片和分类会保留。'
-        :data.stories.length
-          ?'用此备份替换当前账目、聊天、番外、月匣卡片和设置？'
-          :'此完整备份的番外和月匣为空。恢复会清空本机的番外、月匣卡片和分类，并替换其余存档。确定恢复？';
-      if(!deviceLocked&&confirm(message))await restoreArchive(data,skipStories);
+      if(archiveReading||archiveImporting)return;
+      archiveReading=true;
+      t.disabled=true;
+      const progress=$('archiveImportStatus');
+      if(progress)progress.textContent='正在读取备份…';
+      try{
+        const raw=await archiveFileTask('read',file);
+        if(deviceLocked||!t.isConnected)return;
+        const {data,skipStories}=readArchiveBackup(raw);
+        const message=skipStories
+          ?'用此备份替换当前账目、聊天和设置？本机番外、月匣卡片和分类会保留。'
+          :data.stories.length
+            ?'用此备份替换当前账目、聊天、番外、月匣卡片和设置？'
+            :'此完整备份的番外和月匣为空。恢复会清空本机的番外、月匣卡片和分类，并替换其余存档。确定恢复？';
+        if(confirm(message)){
+          if(progress)progress.textContent='正在恢复存档…';
+          await restoreArchive(data,skipStories);
+        }
+      }finally{
+        archiveReading=false;
+        t.disabled=false;
+        if(progress)progress.textContent='';
+      }
     }
     if(t.hasAttribute('data-persona-file')&&t.files[0]){
       const form=t.form,card=await readPersona(t.files[0]);
@@ -8979,6 +9332,7 @@ document.addEventListener('submit',e=>{
     if(f.id==='localChatForm')saveLocalChatForm(f);
     if(f.id==='cardReplyForm')saveCardReplyForm(f);
     if(f.id==='contactSelection')removeContacts(new FormData(f).getAll('contact'));
+    if(f.id==='chatImportUndoForm')void submitChatImportUndo(f);
     if(f.id==='chatHistoryForm')submitChatHistory(f).catch(error=>toast(error.message));
     if(f.id==='memoryEditForm')saveEditedMemory(f);
     if(f.id==='memoryForm')mergeMemories(f);
