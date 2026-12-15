@@ -7760,37 +7760,50 @@ const chatDraftKey=key+'-chat-drafts';
 const pendingChatDrafts=new Map();
 const archiveJournalKey=key+'-journal';
 const archiveJournalLimit=192*1024;
-let archiveRevision='',archiveJournal='',archiveChanges=[],savedArchive,archiveChangedElsewhere=false;
+let archiveRevision='',archiveJournal='',archiveChanges=[],savedArchive,archiveChangedElsewhere=false,archiveRecoveryBlocked=false;
 let state = initial(), storageError = '';
 try{
   const saved=localStorage.getItem(key);
   archiveJournal=localStorage.getItem(archiveJournalKey)||'';
   if(saved){
-    let raw=JSON.parse(saved);
+    const raw=JSON.parse(saved);
     archiveRevision=typeof raw.localRevision==='string'?raw.localRevision:'';
     delete raw.localRevision;
+    let entry=raw.chatImportUndo;
     try{
-      if(archiveRevision&&archiveJournal){
-        const journal=JSON.parse(archiveJournal);
-        if(journal.revision===archiveRevision){
-          applyArchiveChanges(raw,journal.changes);
+      const journal=archiveRevision&&archiveJournal?JSON.parse(archiveJournal):null;
+      if(journal?.revision===archiveRevision){
+        try{
+          applyArchiveChanges(raw,JSON.parse(archiveJournal).changes);
+          state=validate(raw);
+          entry=raw.chatImportUndo;
           archiveChanges=journal.changes;
+        }catch{
+          // Older snapshots may omit fields supplied by validation before the edits were recorded.
+          const baseline=JSON.parse(saved);
+          const normalized=validate(baseline);
+          if(Object.hasOwn(baseline,'chatImportUndo'))normalized.chatImportUndo=baseline.chatImportUndo;
+          applyArchiveChanges(normalized,JSON.parse(archiveJournal).changes);
+          state=validate(normalized);
+          entry=normalized.chatImportUndo;
+          archiveRevision='';
         }
-      }
-      state=validate(raw);
+      }else state=validate(raw);
     }catch(error){
       if(!archiveJournal)throw error;
-      raw=JSON.parse(saved);
-      delete raw.localRevision;
-      state=validate(raw);
-      archiveRevision='';archiveChanges=[];
-      storageError='近期本机修改无法读取，已加载上一次完整存档。';
+      archiveRecoveryBlocked=true;
+      const baseline=JSON.parse(saved);
+      state=validate(baseline);
+      entry=baseline.chatImportUndo;
+      storageError='近期本机修改暂未恢复。原始记录已保留，请到存档管理下载恢复文件。';
     }
-    const entry=raw.chatImportUndo;
     if(typeof entry?.token==='string'&&typeof entry.id==='string'&&Object.hasOwn(chatModeLabels,entry.mode))state.chatImportUndo=entry;
     savedArchive=state;
-  }
-}catch{storageError='本机存档读取失败。可在存档管理中导入备份。';}
+  }else if(archiveJournal)throw Error('缺少完整存档。');
+}catch{
+  archiveRecoveryBlocked=Boolean(archiveJournal);
+  storageError=archiveRecoveryBlocked?'本机存档暂未恢复。原始记录已保留，请到存档管理下载恢复文件。':'本机存档读取失败。可在存档管理中导入备份。';
+}
 window.addEventListener('storage',event=>{
   if(event.storageArea===localStorage&&(event.key===null||event.key===key||event.key===archiveJournalKey))archiveChangedElsewhere=true;
 });
@@ -7992,7 +8005,7 @@ function writeLocalArchive(archive,checkpoint){
       if(journal.length<=archiveJournalLimit){
         try{
           localStorage.setItem(archiveJournalKey,journal);
-          archiveJournal=journal;archiveChanges=combined;
+          archiveJournal=journal;archiveChanges=JSON.parse(journal).changes;
           return;
         }catch(error){if(error?.name!=='QuotaExceededError')throw error;}
       }
@@ -8006,6 +8019,7 @@ function writeLocalArchive(archive,checkpoint){
 }
 function commit(next,{checkpoint=false}={}){
   if(archiveResetting)return false;
+  if(archiveRecoveryBlocked){toast('近期本机修改暂未恢复，已暂停保存以保留原始记录。');return false;}
   try{
     if(next.bills!==state.bills)next=withBillReplies(next);
     const archive=storyBodiesReady?storyIndexOnly(next):next;
@@ -8423,7 +8437,17 @@ function api(){
     return '<button type="button" class="'+(selected?'active':'')+'" data-ledger-font="'+id+'" aria-pressed="'+selected+'">'+label+'</button>';
   }).join('')+'</div><p class="muted">明朝首次使用需下载字库，之后从本机加载。</p></section>';
 }
+function downloadArchiveRecovery(){
+  if(!archiveRecoveryBlocked||deviceLocked)return;
+  const data={format:'sleeping-dragon-local-recovery',archive:localStorage.getItem(key),
+    journal:localStorage.getItem(archiveJournalKey),drafts:localStorage.getItem(chatDraftKey)};
+  const url=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));
+  const link=document.createElement('a');
+  link.href=url;link.download='sleeping-dragon-recovery-'+dateString()+'.json';
+  link.click();setTimeout(()=>URL.revokeObjectURL(url),15000);
+}
 function backup(){return heading('VAULT ARCHIVE','存档管理','账单、聊天、人设、世界书与已保存的 API 预设均保存在当前浏览器。')+
+  (archiveRecoveryBlocked?'<section class="panel"><h2>本机存档恢复</h2><p class="notice">恢复文件保留原始修改，可能包含 API Key 和私人聊天，请妥善保存。</p><button type="button" data-action="downloadArchiveRecovery">下载恢复文件</button></section>':'')+
   '<section class="panel"><h2>设备锁</h2><p class="muted">'+(deviceConfig?'已开启 · '+(deviceConfig.delay?deviceConfig.delay+' 分钟后锁定':'立即锁定'):'尚未开启')+'</p><button data-action="deviceSettings">设备锁设置</button></section>'+
   '<section class="panel"><h2>界面字号</h2><label for="ledgerTextScale">字号比例 <output id="ledgerTextScaleValue" for="ledgerTextScale">'+ledgerTextScale+'%</output></label><input id="ledgerTextScale" type="range" min="65" max="125" step="5" value="'+ledgerTextScale+'" aria-label="界面字号比例"><p class="muted">默认 100%。番外和茶叙正文可在阅读界面单独调整。</p></section>'+
   '<section class="panel"><h2>备份与恢复</h2><div class="row"><button class="primary" data-action="export">下载备份</button><button data-action="exportKeys">下载含 API Key 的完整备份</button></div><p id="archiveExportStatus" class="muted" role="status"></p><button type="button" id="archiveSkipStories" hidden>不导出番外</button><p class="notice">普通备份会移除 Key。完整备份以明文包含 Key，请妥善保管。清除站点数据或更换浏览器前可以先下载备份。</p><label>导入备份（将替换当前存档）<input id="archiveImport" type="file" accept=".json,application/json"></label><p id="archiveImportStatus" class="muted" role="status"></p><div class="muted" id="archiveVersion" style="margin-top:8px;text-align:right;overflow-wrap:anywhere"></div></section>'+
@@ -9335,6 +9359,7 @@ document.addEventListener('click',e=>{
     case 'deviceSettings':openDeviceSettings();break;
     case 'retry':send(true);break;
     case 'export':archive(false);break;
+    case 'downloadArchiveRecovery':downloadArchiveRecovery();break;
     case 'exportKeys':if(confirm('此备份包含明文 API Key。确定下载？'))archive(true);break;
     case 'newProfile':if(commit({...state,profile:''}))render();break;
     case 'deleteProfile':if(confirm('确定删除当前 API 预设？')&&commit({...state,profiles:state.profiles.filter(x=>x.id!==state.profile),contacts:state.contacts.map(c=>c.preset===state.profile?{...c,preset:''}:c),profile:''}))render();break;
