@@ -7953,15 +7953,33 @@ function applyArchiveChanges(archive,changes){
     }else throw Error('无法读取本机存档修改。');
   }
 }
+function removeRepeatedRecoveryMemories(archive){
+  let changed=false;
+  for(const contact of Array.isArray(archive.contacts)?archive.contacts:[]){
+    if(!Array.isArray(contact?.memories))continue;
+    const seen=new Map();
+    const unique=contact.memories.filter(memory=>{
+      if(typeof memory?.id!=='string')return true;
+      const serialized=JSON.stringify(memory);
+      if(seen.get(memory.id)===serialized){changed=true;return false;}
+      if(!seen.has(memory.id))seen.set(memory.id,serialized);
+      return true;
+    });
+    if(unique.length!==contact.memories.length)contact.memories=unique;
+  }
+  return changed;
+}
 function replayLocalArchive(saved,raw,journalText){
   try{
     applyArchiveChanges(raw,JSON.parse(journalText).changes);
-    return {data:validate(raw),entry:raw.chatImportUndo,normalized:false};
+    const normalized=removeRepeatedRecoveryMemories(raw);
+    return {data:validate(raw),entry:raw.chatImportUndo,normalized};
   }catch{
     const baseline=JSON.parse(saved);
     const normalized=validate(baseline);
     if(Object.hasOwn(baseline,'chatImportUndo'))normalized.chatImportUndo=baseline.chatImportUndo;
     applyArchiveChanges(normalized,JSON.parse(journalText).changes);
+    removeRepeatedRecoveryMemories(normalized);
     return {data:validate(normalized),entry:normalized.chatImportUndo,normalized:true};
   }
 }
