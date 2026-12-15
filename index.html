@@ -1028,7 +1028,10 @@ const inlineAppearance=source=>typeof source==='string'&&/^data:image\/(?:png|jp
 function mapArchiveAppearance(archive,map,{includeStickers=true}={}){
   const look=person=>person&&typeof person==='object'&&person.frame
     ?{...person,avatar:map(person.avatar),frame:{...person.frame,src:map(person.frame.src)}}:person;
-  const stickers=pack=>includeStickers&&Array.isArray(pack?.stickers)?{...pack,stickers:pack.stickers.map(map)}:pack;
+  const stickers=pack=>includeStickers&&Array.isArray(pack?.stickers)?{
+    ...pack,stickers:pack.stickers.map(map),
+    ...(Array.isArray(pack.characterStickers)?{characterStickers:pack.characterStickers.map(map)}:{})
+  }:pack;
   return {...archive,userLook:look(archive.userLook),contacts:archive.contacts.map(person=>{
     const c=look(person),modes=c.chatModes;
     return includeStickers&&Array.isArray(modes?.cardPack?.stickers)
@@ -5363,6 +5366,10 @@ function cardPackCharacterEmojis(pack={}){
   const blocked=new Set(pack.blockedEmojis);
   return (pack.emojis||[]).filter(emoji=>!blocked.has(emoji));
 }
+function cardPackCharacterStickers(pack={}){
+  const allowed=new Set((pack.characterStickers||[]).map(source=>appearanceReferences.get(source)||source));
+  return (pack.stickers||[]).filter(source=>allowed.has(appearanceReferences.get(source)||source)&&(appearanceImages.has(source)||inlineAppearance(source)));
+}
 function openCardStickers(groupId=''){
   const c=contact(activeContact),group=groupById(groupId);
   if(!group&&!c)return;
@@ -5381,7 +5388,7 @@ function openCardStickers(groupId=''){
     const src=safePicture(stickers[Number(button.dataset.cardSticker)]);
     if(!src){toast('表情包图片暂时无法读取。');return;}
     if(group)groupImages.set(owner.id,src);
-    else chatImages.set(imageKey(owner.id,mode),src);
+    else chatImages.set(imageKey(owner.id,mode),mode==='cards'?(appearanceReferences.get(src)||src):src);
     $('chatImagePreview').innerHTML=renderChatImagePreview(src,'表情包');
     panel.close();
   });
@@ -5541,13 +5548,17 @@ function openCardPack(c=contact(activeContact),back=()=>{$('dialog').close();},o
     '<button type="button" data-pack-group="'+kind+'" data-pack-index="'+index+'" aria-haspopup="dialog">'+esc(group.name)+' · '+group.items.length+' · '+(group.enabled?'开启':'关闭')+' ›</button>').join('')+'</div>':'';
   const statuses=cardPackStatuses(pack);
   const status=cardPackStatus(c);
+  const allowedStickers=new Set(cardPackCharacterStickers(pack));
   const content={
     pokes:'<div class="row"><button type="button" id="cardPackPoke">我的拍一拍预设</button></div><p class="muted">对方拍你时，会从已开启的分组随机抽取一条后缀。</p>'+grouped('pokes','对方拍我'),
     statuses:(status?'<div class="card-settings-current"><small>当前状态</small>'+esc(status)+'</div>':'')+'<p class="muted">状态约每 4～12 小时随机换一次，显示在字卡聊天的角色名字下方。</p>'+grouped('statuses','状态')+
       (statuses.length?'<details class="deck-bulk-editor"><summary>可轮换状态 · '+statuses.length+'</summary><div class="deck-card-list card-pack-list">'+statuses.map(value=>'<div class="deck-card">'+esc(value)+'</div>').join('')+'</div></details>':''),
     emojis:'<details class="deck-bulk-editor" open><summary>对方可发表情 · '+cardPackCharacterEmojis(pack).length+'/'+(pack.emojis||[]).length+'</summary>'+
       '<p class="muted">勾选允许对方随机发送的表情。点末尾的＋可添加。</p>'+
-      '<div class="card-settings-emoji-grid card-pack-list">'+(pack.emojis||[]).map((emoji,index)=>'<label class="card-settings-emoji"><input type="checkbox" aria-label="'+esc(emoji)+'" data-character-emoji="'+index+'" '+((pack.blockedEmojis||[]).includes(emoji)?'':'checked')+'><span aria-hidden="true">'+esc(emoji)+'</span></label>').join('')+'<button type="button" id="cardPackAddEmoji" class="card-settings-emoji" aria-label="添加表情">＋</button></div></details>'
+      '<div class="card-settings-emoji-grid card-pack-list">'+(pack.emojis||[]).map((emoji,index)=>'<label class="card-settings-emoji"><input type="checkbox" aria-label="'+esc(emoji)+'" data-character-emoji="'+index+'" '+((pack.blockedEmojis||[]).includes(emoji)?'':'checked')+'><span aria-hidden="true">'+esc(emoji)+'</span></label>').join('')+'<button type="button" id="cardPackAddEmoji" class="card-settings-emoji" aria-label="添加表情">＋</button></div></details>'+
+      '<h3>导入的表情包</h3><div class="row"><button type="button" id="cardPackStickers">打开表情包</button></div>'+
+      ((pack.stickers||[]).length?'<p class="muted">勾选允许对方随机发送的图片。</p><div class="card-settings-emoji-grid card-pack-list card-sticker-grid">'+(pack.stickers||[]).map((source,index)=>
+        '<label class="card-settings-emoji"><input type="checkbox" data-character-sticker="'+index+'" aria-label="允许对方发送表情包 '+(index+1)+'" '+(allowedStickers.has(source)?'checked':'')+'><img src="'+esc(safePicture(source))+'" alt="" loading="lazy"></label>').join('')+'</div>':'')
   };
   dialog('<div class="card-settings-head"><button type="button" id="cardPackBack">‹ 返回</button><h2>'+(only?cardSettingsLabels[only]:'字卡资料与工具')+'</h2></div>'+
     (only?'<section class="card-settings-section">'+(content[only]||'<p class="muted">暂无素材。</p>')+cardSettingsTransfer(only)+'</section>':
@@ -5565,6 +5576,19 @@ function openCardPack(c=contact(activeContact),back=()=>{$('dialog').close();},o
     ()=>transitionCardSettings(()=>openCardPack(contact(c.id),back,only))));
   if($('cardPackAddEmoji'))$('cardPackAddEmoji').onclick=()=>edit('emojis');
   if($('cardPackPoke'))$('cardPackPoke').onclick=()=>transitionCardSettings(()=>openCardPoke(contact(c.id),()=>transitionCardSettings(()=>openCardPack(contact(c.id),back,only))));
+  if($('cardPackStickers'))$('cardPackStickers').onclick=()=>openCardStickers();
+  panel.querySelectorAll('[data-character-sticker]').forEach(input=>input.onchange=()=>{
+    const latest=contact(c.id);
+    if(!latest)return;
+    const current=localConfig(latest).cardPack||{};
+    const source=pack.stickers[Number(input.dataset.characterSticker)];
+    const ref=value=>appearanceReferences.get(value)||value;
+    const allowed=new Set((current.characterStickers||[]).map(ref));
+    if(input.checked)allowed.add(ref(source));
+    else allowed.delete(ref(source));
+    if(!saveChatModes(latest,{cardPack:{...current,characterStickers:[...allowed]}})){input.checked=!input.checked;return;}
+    resetIdleTimer();
+  });
   panel.querySelectorAll('[data-character-emoji]').forEach(input=>input.onchange=()=>{
     const latest=contact(c.id);
     if(!latest)return;
@@ -5928,7 +5952,7 @@ function chooseCard(cfg){
   return picked.join(cfg.multiple?' ':'');
 }
 function hasCardReplyContent(cfg){
-  return enabledCardPool(cfg).length||cardPackCharacterEmojis(cfg.cardPack).length||cardPackPool(cfg.cardPack?.pokes).length;
+  return enabledCardPool(cfg).length||cardPackCharacterEmojis(cfg.cardPack).length||cardPackCharacterStickers(cfg.cardPack).length||cardPackPool(cfg.cardPack?.pokes).length;
 }
 const cardIdleDeadlines=new Map();
 function androidCardBackground(){
@@ -5996,9 +6020,14 @@ function queueLocalCards(c,afterUserMessage=false){
       const emojis=cardPackCharacterEmojis(current.cardPack),pokes=cardPackPool(current.cardPack?.pokes);
       if(emojis.length&&Math.random()<.2)replies.push(emojis[Math.floor(Math.random()*emojis.length)]);
       if(pokes.length&&Math.random()<.1)replies.push('拍了拍你 · '+pokes[Math.floor(Math.random()*pokes.length)]);
-      const content=replies[Math.floor(Math.random()*replies.length)];
-      const quote=sent===0&&content===card?randomCardQuote(current.cards.messages):null;
-      if(content&&patchSession(latest,'cards',{messages:[...current.cards.messages,{role:'assistant',content,sentAt:Date.now(),...(quote?{quote}:{})}]})){
+      const stickers=cardPackCharacterStickers(current.cardPack);
+      const image=stickers.length&&(!replies.length||Math.random()<.2)?stickers[Math.floor(Math.random()*stickers.length)]:null;
+      const content=image?'':replies[Math.floor(Math.random()*replies.length)];
+      const quote=sent===0&&content&&content===card?randomCardQuote(current.cards.messages):null;
+      if((content||image)&&patchSession(latest,'cards',{messages:[...current.cards.messages,{
+        role:'assistant',content,sentAt:Date.now(),...(quote?{quote}:{}),
+        ...(image?{image:appearanceReferences.get(image)||image}:{})
+      }]})){
         if(++sent<sendCount){if(visible&&currentChat)repaintChat();schedule(delay);return;}
       }
     }
@@ -6199,6 +6228,7 @@ function validateChatModes(cfg){
       !pack[key].every(group=>group&&typeof group.name==='string'&&typeof group.enabled==='boolean'&&strings(group.items))))||
     ['mottos','intros','emojis','blockedEmojis','pokePresets'].some(key=>pack[key]!==undefined&&!strings(pack[key]))||
     (pack.stickers!==undefined&&(!strings(pack.stickers)||!pack.stickers.every(src=>/^ledger-look:[a-f0-9]{64}$/.test(src)||(safePicture(src)===src&&src.startsWith('data:')))))||
+    (pack.characterStickers!==undefined&&!strings(pack.characterStickers))||
     ['status','motto','intro'].some(key=>pack[key]!==undefined&&typeof pack[key]!=='string')||
     (pack.announcements!==undefined&&(!Array.isArray(pack.announcements)||!pack.announcements.every(config=>config&&typeof config==='object'&&!Array.isArray(config))))))return false;
   const log=x=>x&&typeof x.draft==='string'&&Array.isArray(x.messages)&&x.messages.every(m=>m&&['user','assistant','system'].includes(m.role)&&typeof m.content==='string'&&(!m.image||typeof m.image==='string')&&(m.voice===undefined||validCardVoice(m.voice)));
@@ -6542,7 +6572,7 @@ async function submitChatHistory(form){
     if(!messages.length)throw Error('当前模式还没有聊天记录。');
     const format=form.elements.format.value,plain=()=>chatHistoryText(messages);
     const blob=format==='docx'?chatWordBlob(plain()):format==='json'?
-      new Blob([JSON.stringify({version:1,messages},null,2)],{type:'application/json'}):new Blob(['\uFEFF',plain()],{type:'text/plain'});
+      new Blob([JSON.stringify({version:1,messages:messages.map(m=>m.image?{...m,image:portableAppearance(m.image)}:m)},null,2)],{type:'application/json'}):new Blob(['\uFEFF',plain()],{type:'text/plain'});
     const url=URL.createObjectURL(blob),link=document.createElement('a');
     link.href=url;link.download=displayName(c).replace(/[\\/:*?"<>|]/g,'_')+'-聊天记录-'+dateString()+'.'+format;
     link.click();setTimeout(()=>URL.revokeObjectURL(url),15000);return;
