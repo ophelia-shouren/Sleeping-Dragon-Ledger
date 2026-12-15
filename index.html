@@ -7773,21 +7773,11 @@ try{
     try{
       const journal=archiveRevision&&archiveJournal?JSON.parse(archiveJournal):null;
       if(journal?.revision===archiveRevision){
-        try{
-          applyArchiveChanges(raw,JSON.parse(archiveJournal).changes);
-          state=validate(raw);
-          entry=raw.chatImportUndo;
-          archiveChanges=journal.changes;
-        }catch{
-          // Older snapshots may omit fields supplied by validation before the edits were recorded.
-          const baseline=JSON.parse(saved);
-          const normalized=validate(baseline);
-          if(Object.hasOwn(baseline,'chatImportUndo'))normalized.chatImportUndo=baseline.chatImportUndo;
-          applyArchiveChanges(normalized,JSON.parse(archiveJournal).changes);
-          state=validate(normalized);
-          entry=normalized.chatImportUndo;
-          archiveRevision='';
-        }
+        const recovered=replayLocalArchive(saved,raw,archiveJournal);
+        state=recovered.data;
+        entry=recovered.entry;
+        if(recovered.normalized)archiveRevision='';
+        else archiveChanges=journal.changes;
       }else state=validate(raw);
     }catch(error){
       if(!archiveJournal)throw error;
@@ -7962,6 +7952,44 @@ function applyArchiveChanges(archive,changes){
       for(const item of value)target[field].push(item);
     }else throw Error('无法读取本机存档修改。');
   }
+}
+function replayLocalArchive(saved,raw,journalText){
+  try{
+    applyArchiveChanges(raw,JSON.parse(journalText).changes);
+    return {data:validate(raw),entry:raw.chatImportUndo,normalized:false};
+  }catch{
+    const baseline=JSON.parse(saved);
+    const normalized=validate(baseline);
+    if(Object.hasOwn(baseline,'chatImportUndo'))normalized.chatImportUndo=baseline.chatImportUndo;
+    applyArchiveChanges(normalized,JSON.parse(journalText).changes);
+    return {data:validate(normalized),entry:normalized.chatImportUndo,normalized:true};
+  }
+}
+function importArchiveRecovery(file){
+  if(typeof file.archive!=='string'||typeof file.journal!=='string')throw Error('恢复文件缺少完整存档或近期修改。');
+  const current=localStorage.getItem(key);
+  const currentJournal=localStorage.getItem(archiveJournalKey);
+  if(file.archive!==current||currentJournal&&currentJournal!==file.journal){
+    throw Error('恢复文件与当前本机存档不匹配。请回到导出文件时使用的设备和应用。');
+  }
+  if(threads.size||memoryJobs.size||mergeJobs.size||storyJob||teaBusy.size)throw Error('请等当前生成完成后再导入恢复文件。');
+  let recovered;
+  try{
+    const raw=JSON.parse(file.archive);
+    const journal=JSON.parse(file.journal);
+    if(!raw.localRevision||journal.revision!==raw.localRevision||!Array.isArray(journal.changes))throw Error('invalid journal');
+    recovered=replayLocalArchive(file.archive,raw,file.journal);
+  }catch{
+    throw Error('已识别为恢复文件，但其中的近期修改无法合并。原始存档仍保留，请留存这份恢复文件。');
+  }
+  const {data,entry}=recovered;
+  if(typeof entry?.token==='string'&&typeof entry.id==='string'&&Object.hasOwn(chatModeLabels,entry.mode))data.chatImportUndo=entry;
+  const drafts=JSON.parse(localStorage.getItem(chatDraftKey)||file.drafts||'[]');
+  for(const draft of Array.isArray(drafts)?drafts:[])applyChatDraft(data,draft);
+  if(!confirm('将恢复文件中的近期修改合并到这台设备的存档？'))return;
+  if(deviceLocked||archiveResetting)return;
+  writeLocalArchive(data,true);
+  location.reload();
 }
 function collectArchiveChanges(before,after,path,changes){
   if(before===after)return true;
@@ -8450,7 +8478,7 @@ function backup(){return heading('VAULT ARCHIVE','存档管理','账单、聊天
   (archiveRecoveryBlocked?'<section class="panel"><h2>本机存档恢复</h2><p class="notice">恢复文件保留原始修改，可能包含 API Key 和私人聊天，请妥善保存。</p><button type="button" data-action="downloadArchiveRecovery">下载恢复文件</button></section>':'')+
   '<section class="panel"><h2>设备锁</h2><p class="muted">'+(deviceConfig?'已开启 · '+(deviceConfig.delay?deviceConfig.delay+' 分钟后锁定':'立即锁定'):'尚未开启')+'</p><button data-action="deviceSettings">设备锁设置</button></section>'+
   '<section class="panel"><h2>界面字号</h2><label for="ledgerTextScale">字号比例 <output id="ledgerTextScaleValue" for="ledgerTextScale">'+ledgerTextScale+'%</output></label><input id="ledgerTextScale" type="range" min="65" max="125" step="5" value="'+ledgerTextScale+'" aria-label="界面字号比例"><p class="muted">默认 100%。番外和茶叙正文可在阅读界面单独调整。</p></section>'+
-  '<section class="panel"><h2>备份与恢复</h2><div class="row"><button class="primary" data-action="export">下载备份</button><button data-action="exportKeys">下载含 API Key 的完整备份</button></div><p id="archiveExportStatus" class="muted" role="status"></p><button type="button" id="archiveSkipStories" hidden>不导出番外</button><p class="notice">普通备份会移除 Key。完整备份以明文包含 Key，请妥善保管。清除站点数据或更换浏览器前可以先下载备份。</p><label>导入备份（将替换当前存档）<input id="archiveImport" type="file" accept=".json,application/json"></label><p id="archiveImportStatus" class="muted" role="status"></p><div class="muted" id="archiveVersion" style="margin-top:8px;text-align:right;overflow-wrap:anywhere"></div></section>'+
+  '<section class="panel"><h2>备份与恢复</h2><div class="row"><button class="primary" data-action="export">下载备份</button><button data-action="exportKeys">下载含 API Key 的完整备份</button></div><p id="archiveExportStatus" class="muted" role="status"></p><button type="button" id="archiveSkipStories" hidden>不导出番外</button><p class="notice">普通备份会移除 Key。完整备份以明文包含 Key，请妥善保管。清除站点数据或更换浏览器前可以先下载备份。</p><label>导入备份或恢复文件<input id="archiveImport" type="file" accept=".json,application/json"></label><p id="archiveImportStatus" class="muted" role="status"></p><div class="muted" id="archiveVersion" style="margin-top:8px;text-align:right;overflow-wrap:anywhere"></div></section>'+
   '<section class="panel"><h2>期初余额</h2><form id="openingForm"><label>余额（元）<input name="opening" type="number" step="0.01" required value="'+state.opening/100+'"></label><button>保存期初余额</button></form></section>'+
   '<section class="panel"><h2>神秘小入口</h2><form id="mysteryEntryForm"><label>解锁字符<input type="password" name="code" required autocomplete="off" spellcheck="false" autocapitalize="none"></label><button type="submit" class="primary">确认</button><p id="mysteryEntryStatus" class="muted" role="status"></p></form></section>'+kindroidSettings()+
   '<section class="panel"><h2>格式化存档</h2><p class="muted">清空当前设备的应用存档。此操作无法撤销。</p><button type="button" class="archive-danger" data-action="formatArchive">一键格式化</button></section>';}
@@ -9472,6 +9500,10 @@ document.addEventListener('change',async e=>{
       try{
         const raw=await archiveFileTask('read',file);
         if(deviceLocked||!t.isConnected)return;
+        if(raw?.format==='sleeping-dragon-local-recovery'){
+          importArchiveRecovery(raw);
+          return;
+        }
         const {data,skipStories}=readArchiveBackup(raw);
         const message=skipStories
           ?'用此备份替换当前账目、聊天和设置？本机番外、月匣卡片和分类会保留。'
