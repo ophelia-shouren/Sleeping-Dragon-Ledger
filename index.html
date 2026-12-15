@@ -6255,43 +6255,48 @@ function parseChatHistory(raw,c,strict=false){
   }
   flush();return rows;
 }
-function parseWordChatHistory(raw,c){
+function parseTimestampedChatHistory(raw,c){
   const lines=raw.replace(/^\uFEFF/,'').split(/\r\n?|\n/);
   const first=lines.findIndex(line=>line.trim());
   const title=lines[first]?.trim().match(/^(.+?)\s*(?:的\s*)?聊天记录\s*$/);
-  if(!title)return parseChatHistory(raw,c,true);
   const normalize=name=>name.trim().replace(/\s+/g,'').toLowerCase();
-  const character=normalize(title[1].replace(/^[（(]|[）)]$/g,''));
-  const rows=[],unknown=new Set();
-  let current=null;
-  const flush=()=>{
-    if(!current)return;
-    const content=current.lines.join('\n').trim();
-    if(content)rows.push({role:current.role,content,sentAt:current.sentAt});
-    current=null;
-  };
-  for(const line of lines.slice(first+1)){
-    if(/^\s*(?:导出时间|消息数量|消息总数|总消息数)\s*[：:]/.test(line))continue;
-    const header=line.match(/^\s*[\[【]\s*([^\]】]+?)\s*[\]】]\s*(.+?)\s*$/);
-    const date=header?.[1].replace(/^发送时间\s*[：:]?\s*/,'');
-    const sentAt=importedChatTime(date);
+  const character=title?normalize(title[1].replace(/^[（(]|[）)]$/g,'')):'';
+  const blocks=[];
+  let current,hasSpeakerHeader=false;
+  for(const line of lines.slice(title?first+1:0)){
+    if(!current&&/^\s*(?:导出时间|消息数量|消息总数|总消息数)\s*[：:]/.test(line))continue;
+    const source=title?line.trimStart():line;
+    const header=source.match(/^[\t ]{0,1}[\[【]\s*([^\]】]+?)\s*[\]】]\s*(.+?)\s*$/);
+    const sentAt=importedChatTime(header?.[1].replace(/^发送时间\s*[：:]?\s*/,''));
     if(header&&sentAt!==undefined){
-      flush();
       const separator=header[2].match(/^([^：:]{1,80})[：:]\s*(.*)$/);
       const speaker=(separator?.[1]??header[2]).replace(/^[【[]|[】\]]$/g,'').trim();
       const name=normalize(speaker);
-      const known=importedChatRole(speaker,c);
-      if(!known&&name!==character)unknown.add(name);
-      current={role:name===character?'assistant':known||'user',sentAt,lines:separator?.[2]?[separator[2]]:[]};
-    }else{
+      const role=name===character?'assistant':importedChatRole(speaker,c);
+      // A standalone speaker after a timestamp identifies this transcript format.
+      hasSpeakerHeader ||= !separator||!role;
+      current={name,role,sentAt,lines:separator?.[2]?[separator[2]]:[]};
+      blocks.push(current);
+    }else if(current){
       const notice=line.match(/^\s*(?:[【\[](系统(?:提示|消息)?|通知|提示)[】\]]\s*[：:]?\s*|(系统(?:提示|消息)?|通知|提示)\s*[：:]\s*)(.*)$/);
-      if(notice){flush();current={role:'system',lines:notice[3]?[notice[3]]:[]};}
-      else if(current)current.lines.push(line);
+      if(notice){
+        current={role:'system',lines:notice[3]?[notice[3]]:[]};
+        blocks.push(current);
+      }else current.lines.push(line);
     }
   }
-  flush();
-  if(unknown.size>1)throw Error('识别到多个未知发言人，请核对 Word 中的角色和用户名称。');
-  return rows;
+  if(!title&&!hasSpeakerHeader||!blocks.length)return null;
+  const unknown=new Set(blocks.filter(block=>!block.role).map(block=>block.name));
+  const known=new Set(blocks.map(block=>block.role).filter(role=>role==='user'||role==='assistant'));
+  if(unknown.size>1||unknown.size&&known.size!==1)throw Error('无法辨认聊天记录中的发言人，请核对文件中的发言人名称与当前角色或用户名称。');
+  const inferred=known.has('assistant')?'user':'assistant';
+  return blocks.flatMap(({role,sentAt,lines})=>{
+    const content=lines.join('\n').trim().replace(/(?:^|\n)[ \t]*---[ \t]*$/,'').trimEnd();
+    return content?[{role:role||inferred,content,...(sentAt!==undefined?{sentAt}:{})}]:[];
+  });
+}
+function parseWordChatHistory(raw,c){
+  return parseTimestampedChatHistory(raw,c)??parseChatHistory(raw,c,true);
 }
 function parseChatHistoryJSON(data,c){
   const rows=Array.isArray(data)?data:data?.messages??data?.chatHistory??data?.chat;
@@ -6384,7 +6389,10 @@ async function submitChatHistory(form){
     if(/\.json$/i.test(file.name)){
       rows=parseChatHistoryJSON(JSON.parse(await file.text()),c);
     }else if(/\.docx$/i.test(file.name))rows=parseWordChatHistory(await wordText(file),c);
-    else rows=parseChatHistory(await file.text(),c);
+    else{
+      const raw=await file.text();
+      rows=parseTimestampedChatHistory(raw,c)??parseChatHistory(raw,c);
+    }
     if(!rows.length)throw Error('文件里没有识别到可导入的聊天消息。');
     const latest=contact(id);
     if(!form.isConnected||deviceLocked||!latest||activeContact!==id||localConfig(latest).mode!==mode)return;
