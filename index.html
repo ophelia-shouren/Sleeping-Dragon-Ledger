@@ -3041,7 +3041,7 @@ function startConversationPress(target,id,x,y,touch=false){
   if(!entry||(!touch&&!entry.inside))return;
   const press={...entry,id,x,y,touch,held:false,dragging:false,drop:null};
   conversationPress=press;
-  if(touch)document.addEventListener('touchmove',moveTouchedConversation,{passive:false});
+  if(touch)document.addEventListener('touchmove',moveTouchedConversation,{capture:true,passive:false});
   press.timer=setTimeout(()=>{
     if(!press.row.isConnected||deviceLocked){finishConversationPress(id,true);return;}
     press.held=true;
@@ -3055,6 +3055,13 @@ function moveConversationPress(id,x,y){
   if(!press.held){if(distance>9)finishConversationPress(id,true);return;}
   if(!press.inside||(!press.dragging&&distance<10))return;
   press.dragging=true;
+  press.dragX=x;
+  press.dragY=y;
+  updateConversationDrop(press);
+  if(!press.scrollFrame)scrollConversationDrag(press);
+}
+function updateConversationDrop(press){
+  const {dragX:x,dragY:y}=press;
   press.drop?.row.classList.remove('pin-drop-before','pin-drop-after');
   const hit=document.elementFromPoint(x,y);
   const row=hit?.closest('#pinnedConversationList [data-pinned-index]');
@@ -3066,11 +3073,44 @@ function moveConversationPress(id,x,y){
     row.classList.add(drop.after?'pin-drop-after':'pin-drop-before');
   }
 }
+function scrollConversationDrag(press){
+  press.scrollFrame=0;
+  if(conversationPress!==press||!press.row.isConnected||deviceLocked)return;
+  const list=press.row.closest('#pinnedConversationList');
+  if(!list)return;
+  const bounds=list.getBoundingClientRect();
+  const viewport=window.visualViewport;
+  let top=viewport?.offsetTop||0;
+  let bottom=top+(viewport?.height??window.innerHeight);
+  let scroller=document.scrollingElement;
+  for(let node=list.parentElement;node&&node!==scroller;node=node.parentElement){
+    if(node.scrollHeight>node.clientHeight&&/^(auto|scroll|overlay)$/.test(getComputedStyle(node).overflowY)){
+      scroller=node;
+      const visible=node.getBoundingClientRect();
+      top=Math.max(top,visible.top+node.clientTop);
+      bottom=Math.min(bottom,visible.top+node.clientTop+node.clientHeight);
+      break;
+    }
+  }
+  if(!scroller||bottom<=top)return;
+  const edge=Math.min(48,(bottom-top)/4);
+  const y=press.dragY;
+  let step=0;
+  if(y<top+edge&&bounds.top<top)step=-Math.min(18,Math.ceil((top+edge-y)/3));
+  if(y>bottom-edge&&bounds.bottom>bottom)step=Math.min(18,Math.ceil((y-bottom+edge)/3));
+  if(!step)return;
+  const previous=scroller.scrollTop;
+  scroller.scrollBy({top:step,behavior:'instant'});
+  if(scroller.scrollTop===previous)return;
+  updateConversationDrop(press);
+  press.scrollFrame=requestAnimationFrame(()=>scrollConversationDrag(press));
+}
 function finishConversationPress(id,cancelled=false){
   const press=conversationPress;
   if(!press||press.id!==id)return;
   conversationPress=null;clearTimeout(press.timer);
-  if(press.touch)document.removeEventListener('touchmove',moveTouchedConversation);
+  cancelAnimationFrame(press.scrollFrame);
+  if(press.touch)document.removeEventListener('touchmove',moveTouchedConversation,true);
   press.row.classList.remove('pin-press-active');
   press.drop?.row.classList.remove('pin-drop-before','pin-drop-after');
   if(cancelled||!press.held||!press.row.isConnected||deviceLocked)return;
@@ -3099,7 +3139,10 @@ document.addEventListener('touchstart',event=>{
 function moveTouchedConversation(event){
   for(const touch of event.changedTouches){
     const id='touch:'+touch.identifier;
-    if(conversationPress?.id===id&&conversationPress.held&&event.cancelable)event.preventDefault();
+    if(conversationPress?.id===id&&conversationPress.held){
+      if(event.cancelable)event.preventDefault();
+      event.stopPropagation();
+    }
     moveConversationPress(id,touch.clientX,touch.clientY);
   }
 }
