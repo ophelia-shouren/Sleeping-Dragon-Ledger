@@ -1025,10 +1025,15 @@ const appearanceDBName='sleeping-dragon-appearance-v1';
 const appearancePrefix='ledger-look:';
 const appearanceReferences=new Map(),appearanceImages=new Map();
 const inlineAppearance=source=>typeof source==='string'&&/^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(source);
-function mapArchiveAppearance(archive,map){
+function mapArchiveAppearance(archive,map,{includeStickers=true}={}){
   const look=person=>person&&typeof person==='object'&&person.frame
     ?{...person,avatar:map(person.avatar),frame:{...person.frame,src:map(person.frame.src)}}:person;
-  return {...archive,userLook:look(archive.userLook),contacts:archive.contacts.map(look),
+  const stickers=pack=>includeStickers&&Array.isArray(pack?.stickers)?{...pack,stickers:pack.stickers.map(map)}:pack;
+  return {...archive,userLook:look(archive.userLook),contacts:archive.contacts.map(person=>{
+    const c=look(person),modes=c.chatModes;
+    return includeStickers&&Array.isArray(modes?.cardPack?.stickers)
+      ?{...c,chatModes:{...modes,cardPack:stickers(modes.cardPack)}}:c;
+  }),groups:includeStickers?archive.groups.map(stickers):archive.groups,
     userPresets:archive.userPresets.map(p=>({...p,look:look(p.look)}))};
 }
 function openAppearanceDB(){
@@ -1055,6 +1060,9 @@ async function stageArchiveAppearance(archive,patch){
   const collect=source=>{if(inlineAppearance(source)&&!appearanceReferences.has(source))sources.add(source);};
   mapArchiveAppearance(archive,collect);
   if(patch){collect(patch.avatar);collect(patch.frame.src);}
+  await stageAppearanceSources(sources);
+}
+async function stageAppearanceSources(sources){
   if(!sources.size)return;
   const entries=await Promise.all([...sources].map(async source=>{
     const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(source));
@@ -1082,13 +1090,13 @@ async function readArchiveAppearance(archive){
 function portableAppearance(source){
   if(typeof source!=='string'||!source.startsWith(appearancePrefix))return source;
   const image=appearanceImages.get(source);
-  if(!image)throw Error('有头像或头像框无法读取，备份未导出。');
+  if(!image)throw Error('有头像、头像框或表情包无法读取，备份未导出。');
   return image;
 }
 function initializeArchiveAppearance(){
   return readArchiveAppearance(state).then(()=>{
     if(archiveResetting||!appearanceImages.size)return;
-    state=mapArchiveAppearance(state,source=>appearanceImages.get(source)||source);
+    state=mapArchiveAppearance(state,source=>appearanceImages.get(source)||source,{includeStickers:false});
     if(!deviceLocked){
       render();
       const form=$('lookForm');
@@ -5268,7 +5276,6 @@ async function readChatImage(input){
 async function encodeChatImage(file,maxSize=960){
   if(!['image/png','image/jpeg','image/webp','image/gif'].includes(file.type)||file.size>10_000_000)throw Error('请选择不超过 10 MB 的 PNG、JPG、WebP 或 GIF。');
   if(file.type==='image/gif'){
-    if(file.size>400_000)throw Error('动态表情包请使用不超过 400 KB 的 GIF。');
     return billImageData(file);
   }else{
     const image=await createImageBitmap(file);
@@ -5362,7 +5369,8 @@ function openCardStickers(groupId=''){
   const owner=group||c,mode=group?'group':localConfig(c).mode;
   const stickers=(group?group.stickers:localConfig(c).cardPack?.stickers)||[];
   dialog('<div class="card-settings-head"><button type="button" data-action="close">‹ 返回</button><h2>表情包</h2></div>'+
-    '<section class="card-settings-section"><label class="card-settings-file">导入表情包<input id="cardStickerImport" type="file" multiple accept=".jpg,.jpeg,.png,.webp,.gif,image/jpeg,image/png,image/webp,image/gif"></label>'+
+    '<section class="card-settings-section"><label class="card-settings-file">批量导入表情包<input id="cardStickerImport" type="file" multiple accept=".jpg,.jpeg,.png,.webp,.gif,image/jpeg,image/png,image/webp,image/gif"></label>'+
+    '<p id="stickerImportStatus" class="muted" role="status"></p>'+
     (stickers.length?'<div class="card-settings-emoji-grid card-pack-list card-sticker-grid">'+stickers.map((src,index)=>
       '<button type="button" data-card-sticker="'+index+'" aria-label="选择表情包 '+(index+1)+'"><img src="'+esc(safePicture(src))+'" alt="" loading="lazy"></button>').join('')+'</div>':'<p class="muted">可导入 JPG、JPEG、PNG、WebP 或 GIF。</p>')+'</section>');
   const panel=$('dialog');
@@ -5370,7 +5378,8 @@ function openCardStickers(groupId=''){
   input.onchange=()=>importCardStickers(input,owner.id,mode).catch(error=>{input.value='';toast(error.message);});
   panel.querySelectorAll('[data-card-sticker]').forEach(button=>button.onclick=()=>{
     if(!$('chatImagePreview')||(!group&&(activeContact!==owner.id||localConfig(contact(owner.id)).mode!==mode)))return;
-    const src=stickers[Number(button.dataset.cardSticker)];
+    const src=safePicture(stickers[Number(button.dataset.cardSticker)]);
+    if(!src){toast('表情包图片暂时无法读取。');return;}
     if(group)groupImages.set(owner.id,src);
     else chatImages.set(imageKey(owner.id,mode),src);
     $('chatImagePreview').innerHTML=renderChatImagePreview(src,'表情包');
@@ -5378,16 +5387,43 @@ function openCardStickers(groupId=''){
   });
 }
 async function importCardStickers(input,id,mode){
-  const files=Array.from(input.files),images=[];
-  for(const file of files)images.push(await encodeChatImage(file,320));
-  if(!files.length||!input.isConnected||!$('dialog').open)return;
-  const group=mode==='group'?groupById(id):null,c=contact(id);
-  if(mode==='group'?!group:(!c||activeContact!==id||localConfig(c).mode!==mode))return;
-  const pack=group||localConfig(c).cardPack||{};
-  const stickers=words([...(pack.stickers||[]),...images]);
-  if(group)patchGroup(group,{stickers});
-  else if(!saveChatModes(c,{cardPack:{...pack,stickers}}))return;
-  openCardStickers(group?id:'');toast('表情包已导入，点选后可发送');
+  const files=Array.from(input.files);
+  if(!files.length||input.disabled)return;
+  const status=$('stickerImportStatus'),images=[];
+  let failed=0;
+  input.disabled=true;
+  try{
+    for(const [index,file] of files.entries()){
+      if(!input.isConnected||!$('dialog').open||deviceLocked)return;
+      status.textContent='正在导入 '+(index+1)+' / '+files.length+'…';
+      try{
+        const mime=await lookFileType(file);
+        if(!mime||mime==='image/vnd.adobe.photoshop')throw Error('不支持的表情包格式');
+        const source=await originalLookData(file,mime);
+        if(!appearanceReferences.has(source))await stageAppearanceSources(new Set([source]));
+        images.push(appearanceReferences.get(source));
+      }catch{failed++;}
+    }
+    if(!input.isConnected||!$('dialog').open||deviceLocked)return;
+    const group=mode==='group'?groupById(id):null,c=contact(id);
+    if(mode==='group'?!group:(!c||activeContact!==id||localConfig(c).mode!==mode))return;
+    const pack=group||localConfig(c).cardPack||{};
+    const existing=(pack.stickers||[]).map(source=>appearanceReferences.get(source)||source);
+    const stickers=words([...existing,...images]);
+    const added=stickers.length-existing.length;
+    if(added>0){
+      if(group)patchGroup(group,{stickers});
+      else if(!saveChatModes(c,{cardPack:{...pack,stickers}}))return;
+      openCardStickers(group?id:'');
+    }
+    const summary='已导入 '+Math.max(0,added)+' 张'+(failed?'，'+failed+' 张读取或存储失败':'')+
+      (images.length>added?'，'+(images.length-Math.max(0,added))+' 张重复':'')+'。';
+    $('stickerImportStatus').textContent=summary;
+    toast(summary);
+  }finally{
+    input.value='';
+    input.disabled=false;
+  }
 }
 function openCardPoke(c,back=()=>$('dialog').close()){
   if(!c||localConfig(c).mode!=='cards'||activeContact!==c.id)return;
@@ -6162,7 +6198,7 @@ function validateChatModes(cfg){
     ['pokes','statuses'].some(key=>pack[key]!==undefined&&(!Array.isArray(pack[key])||
       !pack[key].every(group=>group&&typeof group.name==='string'&&typeof group.enabled==='boolean'&&strings(group.items))))||
     ['mottos','intros','emojis','blockedEmojis','pokePresets'].some(key=>pack[key]!==undefined&&!strings(pack[key]))||
-    (pack.stickers!==undefined&&(!strings(pack.stickers)||!pack.stickers.every(src=>safePicture(src)===src&&src.startsWith('data:'))))||
+    (pack.stickers!==undefined&&(!strings(pack.stickers)||!pack.stickers.every(src=>/^ledger-look:[a-f0-9]{64}$/.test(src)||(safePicture(src)===src&&src.startsWith('data:')))))||
     ['status','motto','intro'].some(key=>pack[key]!==undefined&&typeof pack[key]!=='string')||
     (pack.announcements!==undefined&&(!Array.isArray(pack.announcements)||!pack.announcements.every(config=>config&&typeof config==='object'&&!Array.isArray(config))))))return false;
   const log=x=>x&&typeof x.draft==='string'&&Array.isArray(x.messages)&&x.messages.every(m=>m&&['user','assistant','system'].includes(m.role)&&typeof m.content==='string'&&(!m.image||typeof m.image==='string')&&(m.voice===undefined||validCardVoice(m.voice)));
