@@ -2329,7 +2329,7 @@ async function submitStoryForm(form,submitter){
   }
 }
 const groupById=id=>state.groups.find(g=>g.id===id);
-const groupRerolls=new Map(),groupJobs=new Set(),groupImages=new Map(),groupDrafts=new Map();
+const groupRerolls=new Map(),groupJobs=new Set(),groupImages=new Map(),groupDrafts=new Map(),groupReplyErrors=new Map();
 const groupTranscript=messages=>messages.filter(m=>!m.tea?.bonus).map(m=>(chatTime(m.sentAt)?'['+chatTime(m.sentAt)+'] ':'')+m.speaker+'：'+[quoteText(m.quote)?'[引用消息] '+quoteText(m.quote):'',m.content,m.caption?'[图片描述] '+m.caption:m.image?'[图片]':''].filter(Boolean).join('\n')).join('\n');
 function groupMessagesFor(g,id){
   return g.messages.filter(m=>!m.tea?.bonus&&(!m.audience||m.audience.includes(id))).map(m=>Array.isArray(m.quote?.audience)&&!m.quote.audience.includes(id)?{...m,quote:undefined}:m);
@@ -2767,6 +2767,7 @@ function openGroup(id,page=groupHistoryId===id?groupHistoryPage:0){
     (history.start?'<div class="chat-history-page"><button type="button" data-action="olderGroupPage">查看更早的消息</button></div>':'')+
     (history.messages.map((m,i)=>groupBubble(m,g,history.start+i,selected)).join('')||'<div class="empty">✧　发一条消息，开始群聊。</div>')+
     (history.current?'<div class="chat-history-page"><button type="button" data-action="newerGroupPage">查看较新的消息</button><button type="button" data-action="latestGroupPage">回到最新</button></div>':speaker?typingBubble(speaker,g.showName!==false):'')+'</div>'+ (mysteryChatBlocked(g.members)?'<p class="notice" role="status">群成员的绑定世界书已关闭。重新启用后可继续群聊。</p>':lock?teaLockNotice(lock):'<form id="groupChatForm" data-id="'+esc(id)+'">'+quoteDraft(id,'group')+'<textarea name="message" aria-label="群聊消息" placeholder="写一条群消息…也可留空让角色接着聊" '+(locked?'disabled':'')+'>'+esc(groupDrafts.get(id)||'')+'</textarea>'+
+    (busy?'<p role="status">正在请求群聊回复…</p>':groupReplyErrors.has(id)?'<p class="notice" role="alert">'+esc(groupReplyErrors.get(id))+'</p>':'')+
     (g.pending.length?'<div class="row"><button type="button" data-group-retry="'+esc(id)+'" '+(busy?'disabled':'')+'>继续回复</button><button type="button" data-group-skip="'+esc(id)+'" '+(busy?'disabled':'')+'>跳过剩余回复</button></div>':chatAttachments(null,busy,g))+'</form>')+'</section>',true);
   $('groupMessages').scrollTop=$('groupMessages').scrollHeight;
 }
@@ -2860,7 +2861,7 @@ async function groupRoundReply(g,roles){
     groupTranscript(visible).slice(-12000);
   const image=latest?.caption?'':safePicture(latest?.image||'');
   const content=image?[{type:'text',text:transcript},{type:'image_url',image_url:{url:image}}]:transcript;
-  const response=await requestChatReply(p,{model:p.model,stream:state.streamReplies,messages:[{role:'system',content:system},{role:'user',content}]});
+  const response=await requestChatReply(p,{model:p.model,stream:state.streamReplies,messages:[{role:'system',content:system},{role:'user',content}]},true);
   const replies=dialogueReply(response,value=>parseGroupRound(value,roles,action));
   if(!replies)throw Error('模型没有返回有效的群聊发言，请点击「继续回复」重试。');
   const candidates=new Map(roles.map(role=>[role.id,role]));
@@ -2882,6 +2883,7 @@ async function rerollGroup(id,index,guide){
 async function sendGroup(id,message='',file=null,game=null,storyForward=false,continueContext=false,readerExcerpt=null,readerNote=''){
   if(groupJobs.has(id))return;
   let g=groupById(id);if(!g||teaSendBlocked(g.members))return;
+  groupReplyErrors.delete(id);
   groupJobs.add(id);
   let refreshNeeded=!!g.pending.length;
   try{
@@ -2912,7 +2914,11 @@ async function sendGroup(id,message='',file=null,game=null,storyForward=false,co
     const replies=roles.length?await groupRoundReply(g,roles):[];
     if(groupById(id)!==g)throw Error('群聊已更新，请核对后重试。');
     patchGroup(g,{pending:[],continueContext:false,messages:[...g.messages,...replies]});
-  }catch(error){toast(error.message);}
+  }catch(error){
+    groupReplyErrors.set(id,error.message||'群聊回复失败，请重试。');
+    if(!$('dialog').querySelector('[data-group-room]')||$('dialog').querySelector('[data-group-room]').dataset.groupRoom!==id)toast(groupReplyErrors.get(id));
+    refreshNeeded=true;
+  }
   finally{groupJobs.delete(id);if(refreshNeeded)refreshGroup(id);scheduleSharedMemory();}
 }
 const conversationPinSelector='[data-pin-private],[data-pin-group],[data-pin-online]';
@@ -9286,7 +9292,7 @@ document.addEventListener('click',e=>{
   if(d.groupRetry)sendGroup(d.groupRetry);
   if(d.groupSkip&&!groupJobs.has(d.groupSkip)){
     const g=groupById(d.groupSkip);
-    if(g){try{patchGroup(g,{pending:[],continueContext:false});refreshGroup(g.id);}catch(error){toast(error.message);}}
+    if(g){try{patchGroup(g,{pending:[],continueContext:false});groupReplyErrors.delete(g.id);refreshGroup(g.id);}catch(error){toast(error.message);}}
   }
   if(d.card)openCard(d.card);
   if(d.deleteContact)removeContact(d.deleteContact);
