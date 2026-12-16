@@ -4899,7 +4899,7 @@ function finishTea(id){
     const cfg=localConfig(c),session=x.mode==='ai'?c:cfg[x.mode],messages=[...session.messages,{...message,role:'assistant'}];
     next.contacts=state.contacts.map(role=>role!==c?role:x.mode==='ai'?{...role,messages}:{...role,chatModes:{...cfg,[x.mode]:{...session,messages}}});
   }
-  if(commit(next)){teaPartial.delete(id);teaBack(x.owner,x.mode);scheduleSharedMemory();}
+  if(commit(next,{finishedTea:x})){teaPartial.delete(id);teaBack(x.owner,x.mode);scheduleSharedMemory();}
 }
 function teaCard(x,index,selected,id,mode){
   if(!validTeaSession(x))return '';
@@ -8026,6 +8026,11 @@ function applyArchiveChanges(archive,changes){
     else if(operation==='remove')delete target[field];
     else if(operation==='append'&&Array.isArray(target[field])&&Array.isArray(value)){
       for(const item of value)target[field].push(item);
+    }else if(operation==='finishTea'&&Array.isArray(target[field])&&Array.isArray(archive.teaSessions)){
+      const index=archive.teaSessions.findIndex(session=>session.id===value?.id);
+      if(index<0||!Number.isFinite(value.message?.sentAt))throw Error('本机存档修改缺少待收纳的茶叙。');
+      const [session]=archive.teaSessions.splice(index,1);
+      target[field].push({...value.message,tea:{...session,sentAt:value.message.sentAt}});
     }else throw Error('无法读取本机存档修改。');
   }
 }
@@ -8105,13 +8110,25 @@ function collectArchiveChanges(before,after,path,changes){
   changes.push(after===undefined?[path,'remove']:[path,'set',after]);
   return true;
 }
-function writeLocalArchive(archive,checkpoint){
+function compactFinishedTeaChanges(changes,session){
+  if(!session||!savedArchive.teaSessions.includes(session))return;
+  const removal=changes.findIndex(([path,operation])=>path.length===1&&path[0]==='teaSessions'&&operation==='set');
+  const destination=changes.findIndex(([path,operation,value])=>path.at(-1)==='messages'&&
+    operation==='append'&&value.length===1&&value[0].tea?.id===session.id);
+  if(removal<0||destination<0)return;
+  const [path,,[cardMessage]]=changes[destination];
+  const {tea,...message}=cardMessage;
+  changes[destination]=[path,'finishTea',{id:tea.id,message}];
+  changes.splice(removal,1);
+}
+function writeLocalArchive(archive,checkpoint,finishedTea){
   if(archiveChangedElsewhere||(localStorage.getItem(archiveJournalKey)||'')!==archiveJournal){
     throw Error('本机存档已在另一标签页更新，请刷新后再保存。');
   }
-  if(!checkpoint&&archiveRevision&&savedArchive&&archiveChanges.length<256){
+  if(!checkpoint&&archiveRevision&&savedArchive&&(finishedTea||archiveChanges.length<256)){
     const changes=[];
     if(collectArchiveChanges(savedArchive,archive,[],changes)){
+      compactFinishedTeaChanges(changes,finishedTea);
       // Draft input is updated in place and must be included before its separate recovery is cleared.
       for(const {id,mode} of pendingChatDrafts.values()){
         const index=archive.contacts.findIndex(c=>c.id===id);
@@ -8139,14 +8156,14 @@ function writeLocalArchive(archive,checkpoint){
   archiveRevision=revision;archiveChanges=[];
   try{localStorage.removeItem(archiveJournalKey);archiveJournal='';}catch{}
 }
-function commit(next,{checkpoint=false}={}){
+function commit(next,{checkpoint=false,finishedTea}={}){
   if(archiveResetting)return false;
   if(archiveRecoveryBlocked){toast('近期本机修改暂未恢复，已暂停保存以保留原始记录。');return false;}
   try{
     if(next.bills!==state.bills)next=withBillReplies(next);
     const archive=storyBodiesReady?storyIndexOnly(next):next;
     const stored=appearanceReferences.size?mapArchiveAppearance(archive,source=>appearanceReferences.get(source)||source):archive;
-    writeLocalArchive(stored,checkpoint);
+    writeLocalArchive(stored,checkpoint,finishedTea);
     savedArchive=stored;
   }catch(error){
     const message=error?.name==='QuotaExceededError'?'浏览器的存档空间已满，本次修改未保存。':
