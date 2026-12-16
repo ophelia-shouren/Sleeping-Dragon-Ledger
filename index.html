@@ -9203,6 +9203,54 @@ async function changeArchiveStoryBodies(articles,removed=[]){
     }catch(error){tx.abort();reject(error);}
   });
 }
+function readZeroPrefixedBackup(source){
+  const missing=source.match(/^\0+/)?.[0].length;
+  if(!missing)return null;
+  const tail=source.slice(missing);
+  const worldsStart=tail.search(/^  "worlds":/m);
+  if(worldsStart<0)return null;
+  const suffix=JSON.parse('{\n'+tail.slice(worldsStart));
+  const contactsTail=tail.slice(0,worldsStart).replace(/,\s*$/,'');
+  const firstComplete=contactsTail.search(/^    \{\s*$/m);
+  if(firstComplete<0||!Array.isArray(suffix.worlds))return null;
+  const contacts=JSON.parse('['+contactsTail.slice(firstComplete));
+  const isMessage=message=>message&&['user','assistant','system'].includes(message.role)&&typeof message.content==='string';
+  if(!Array.isArray(contacts)||!contacts.length||!contacts.every(c=>typeof c.id==='string'&&typeof c.name==='string'&&Array.isArray(c.messages)&&c.messages.every(isMessage)))return null;
+  const incomplete=contactsTail.slice(0,firstComplete);
+  const messagesStart=incomplete.search(/^      "messages":\s*\[/m);
+  if(messagesStart>=0){
+    // Only recover a fully parseable message array. The missing role identity is never inferred.
+    try{
+      const fragment=JSON.parse('{\n'+incomplete.slice(messagesStart).trim().replace(/,$/,''));
+      if(Array.isArray(fragment.messages)&&fragment.messages.length&&fragment.messages.every(isMessage)){
+        contacts.unshift({...contactDefaults('recovered-'+contacts[0].id,'恢复的聊天（原角色名称缺失）'),messages:fragment.messages});
+      }
+    }catch{/* A truncated message array cannot be recovered as a whole. */}
+  }
+  return {contacts,worlds:suffix.worlds};
+}
+async function importZeroPrefixedBackup(file,input){
+  let recovered;
+  try{recovered=readZeroPrefixedBackup(await file.text());}
+  catch{return false;}
+  if(!recovered)return false;
+  if(deviceLocked||!input.isConnected)return true;
+  const start=state;
+  const contacts=recovered.contacts.filter(c=>!start.contacts.some(existing=>existing.id===c.id));
+  const worlds=recovered.worlds.filter(w=>!start.worlds.some(existing=>existing.id===w.id));
+  if(!contacts.length&&!worlds.length){toast('可恢复条目已在本机存档中。');return true;}
+  const recoveredData=validate({...initial(),contacts,worlds});
+  const count=contacts.reduce((total,c)=>total+c.messages.length,0);
+  if(!confirm('备份开头已损坏。可新增 '+contacts.length+' 个角色、'+count+' 条私聊消息和 '+worlds.length+' 条世界书。已有记录会保留。确定导入？'))return true;
+  await stageArchiveAppearance(recoveredData,undefined,{chatImages:true});
+  if(deviceLocked||!input.isConnected)return true;
+  if(state!==start)throw Error('本机存档已发生变化，请重新选择文件。');
+  const saved=mapArchiveChatImages(recoveredData,src=>appearanceReferences.get(src)||src);
+  if(commit({...start,contacts:[...start.contacts,...saved.contacts],worlds:[...start.worlds,...saved.worlds]})){
+    render();toast('已导入损坏备份中可恢复的记录。');
+  }
+  return true;
+}
 function readArchiveBackup(raw){
   const data=validate(raw);
   // An empty list in a legacy backup cannot distinguish omission from an empty library.
@@ -9677,7 +9725,12 @@ document.addEventListener('change',async e=>{
       const progress=$('archiveImportStatus');
       if(progress)progress.textContent='正在读取备份…';
       try{
-        const raw=await archiveFileTask('read',file);
+        let raw;
+        try{raw=await archiveFileTask('read',file);}
+        catch(error){
+          if(await importZeroPrefixedBackup(file,t))return;
+          throw error;
+        }
         if(deviceLocked||!t.isConnected)return;
         if(raw?.format==='sleeping-dragon-local-recovery'){
           importArchiveRecovery(raw);
