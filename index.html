@@ -2329,7 +2329,7 @@ async function submitStoryForm(form,submitter){
   }
 }
 const groupById=id=>state.groups.find(g=>g.id===id);
-const groupRerolls=new Map(),groupJobs=new Set(),groupImages=new Map(),groupDrafts=new Map(),groupReplyErrors=new Map();
+const groupRerolls=new Map(),groupJobs=new Set(),groupImages=new Map(),groupDrafts=new Map(),groupReplyErrors=new Map(), pendingGroupReplies=new WeakMap();
 const groupTranscript=messages=>messages.filter(m=>!m.tea?.bonus).map(m=>(chatTime(m.sentAt)?'['+chatTime(m.sentAt)+'] ':'')+m.speaker+'：'+[quoteText(m.quote)?'[引用消息] '+quoteText(m.quote):'',m.content,m.caption?'[图片描述] '+m.caption:m.image?'[图片]':''].filter(Boolean).join('\n')).join('\n');
 function groupMessagesFor(g,id){
   return g.messages.filter(m=>!m.tea?.bonus&&(!m.audience||m.audience.includes(id))).map(m=>Array.isArray(m.quote?.audience)&&!m.quote.audience.includes(id)?{...m,quote:undefined}:m);
@@ -2775,7 +2775,10 @@ function refreshGroup(id){
   if($('dialog').open&&$('dialog').querySelector('[data-group-room]')?.dataset.groupRoom===id)openGroup(id);
 }
 function patchGroup(g,patch){
-  if(!commit({...state,groups:state.groups.map(x=>x.id===g.id?{...x,...patch}:x)}))throw Error('群聊保存失败。');
+  let reason;
+  if(!commit({...state,groups:state.groups.map(x=>x.id===g.id?{...x,...patch}:x)},{onError:message=>{reason=message;}})){
+    throw Error(reason||'群聊保存失败。');
+  }
 }
 function groupModelProfile(){
   const profile=state.profiles.find(p=>p.id===state.profile);
@@ -2911,9 +2914,11 @@ async function sendGroup(id,message='',file=null,game=null,storyForward=false,co
     g=groupById(id);
     if(!g?.pending.length)return;
     const roles=[...new Set(g.pending)].map(contact).filter(Boolean);
-    const replies=roles.length?await groupRoundReply(g,roles):[];
+    const replies=pendingGroupReplies.get(g)??(roles.length?await groupRoundReply(g,roles):[]);
     if(groupById(id)!==g)throw Error('群聊已更新，请核对后重试。');
+    pendingGroupReplies.set(g,replies);
     patchGroup(g,{pending:[],continueContext:false,messages:[...g.messages,...replies]});
+    pendingGroupReplies.delete(g);
   }catch(error){
     groupReplyErrors.set(id,error.message||'群聊回复失败，请重试。');
     if(!$('dialog').querySelector('[data-group-room]')||$('dialog').querySelector('[data-group-room]').dataset.groupRoom!==id)toast(groupReplyErrors.get(id));
@@ -8131,7 +8136,13 @@ function writeLocalArchive(archive,checkpoint,finishedTea){
   if(archiveChangedElsewhere||(localStorage.getItem(archiveJournalKey)||'')!==archiveJournal){
     throw Error('本机存档已在另一标签页更新，请刷新后再保存。');
   }
-  if(!checkpoint&&archiveRevision&&savedArchive&&(finishedTea||archiveChanges.length<256)){
+  let fallbackJournal;
+  const saveJournal=journal=>{
+    localStorage.setItem(archiveJournalKey,journal);
+    archiveJournal=journal;
+    archiveChanges=JSON.parse(journal).changes;
+  };
+  if(!checkpoint&&archiveRevision&&savedArchive){
     const changes=[];
     if(collectArchiveChanges(savedArchive,archive,[],changes)){
       compactFinishedTeaChanges(changes,finishedTea);
@@ -8147,24 +8158,32 @@ function writeLocalArchive(archive,checkpoint,finishedTea){
       if(!changes.length)return;
       const combined=[...archiveChanges,...changes];
       const journal=JSON.stringify({revision:archiveRevision,changes:combined});
-      if(journal.length<=archiveJournalLimit){
+      if(journal.length<=archiveJournalLimit&&(finishedTea||archiveChanges.length<256)){
         try{
-          localStorage.setItem(archiveJournalKey,journal);
-          archiveJournal=journal;archiveChanges=JSON.parse(journal).changes;
+          saveJournal(journal);
           return;
         }catch(error){if(error?.name!=='QuotaExceededError')throw error;}
-      }
+      }else fallbackJournal=journal;
     }
   }
   const revision=crypto.randomUUID();
-  localStorage.setItem(key,serializeLocalArchive({...archive,localRevision:revision}));
+  try{
+    localStorage.setItem(key,serializeLocalArchive({...archive,localRevision:revision}));
+  }catch(error){
+    if(error?.name!=='QuotaExceededError'||!fallbackJournal)throw error;
+    saveJournal(fallbackJournal);
+    return;
+  }
   // Older journal entries belong to the previous revision even if the page closes here.
   archiveRevision=revision;archiveChanges=[];
   try{localStorage.removeItem(archiveJournalKey);archiveJournal='';}catch{}
 }
-function commit(next,{checkpoint=false,finishedTea}={}){
+function commit(next,{checkpoint=false,finishedTea,onError}={}){
   if(archiveResetting)return false;
-  if(archiveRecoveryBlocked){toast('近期本机修改暂未恢复，已暂停保存以保留原始记录。');return false;}
+  if(archiveRecoveryBlocked){
+    const message='近期本机修改暂未恢复，已暂停保存以保留原始记录。';
+    onError?.(message);toast(message);return false;
+  }
   try{
     if(next.bills!==state.bills)next=withBillReplies(next);
     const archive=storyBodiesReady?storyIndexOnly(next):next;
@@ -8174,6 +8193,7 @@ function commit(next,{checkpoint=false,finishedTea}={}){
   }catch(error){
     const message=error?.name==='QuotaExceededError'?'浏览器的存档空间已满，本次修改未保存。':
       error?.message==='本机存档已在另一标签页更新，请刷新后再保存。'?error.message:'存档写入失败，请检查浏览器存储空间或权限。';
+    onError?.(message);
     toast(message);
     return false;
   }
