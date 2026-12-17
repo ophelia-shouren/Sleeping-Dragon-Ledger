@@ -10,6 +10,10 @@
 .ledger-startup p{margin:12px 0 0;color:#d1c0a5;font-size:1rem;line-height:1.5}
 .ledger-startup__track{width:72px;height:2px;margin:21px auto 0;overflow:hidden;border-radius:2px;background:#bc96563d}
 .ledger-startup__track::after{display:block;width:28px;height:100%;background:#e9c47e;content:"";animation:ledger-startup-sweep 1.7s ease-in-out infinite alternate}
+.ledger-startup__progress:not([hidden]){display:block;appearance:none;width:100%;max-width:210px;height:7px;margin:21px auto 0;border:0;border-radius:7px;background:#bc96563d;overflow:hidden;accent-color:#e9c47e}
+.ledger-startup__progress::-webkit-progress-bar{background:#bc96563d;border-radius:7px}
+.ledger-startup__progress::-webkit-progress-value{background:#e9c47e;border-radius:7px}
+.ledger-startup__progress::-moz-progress-bar{background:#e9c47e;border-radius:7px}
 .ledger-startup a:not([hidden]){display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:44px;margin-top:20px;padding:6px 20px;border:1px solid #be98578c;border-radius:10px;background:#30283a;color:#f5e5c6;font-size:.95rem;text-decoration:none}
 .ledger-startup a:focus-visible{outline:2px solid #f2cd88;outline-offset:3px}
 @keyframes ledger-startup-sweep{to{transform:translateX(44px)}}
@@ -40,6 +44,16 @@ function showLedgerStartupStatus(allowRetry=true){
   retry.href=location.href;
   retry.hidden=false;
 }
+function setLedgerStartupProgress(loaded,total){
+  const progress=document.getElementById('ledgerStartupProgress');
+  if(!progress)return;
+  progress.hidden=!(total>0);
+  document.querySelector('#ledgerStartupStatus .ledger-startup__track').hidden=!progress.hidden;
+  if(!progress.hidden){
+    progress.max=total;
+    progress.value=loaded;
+  }
+}
 const ledgerStartupWatch=new MutationObserver(()=>{
   if(!document.getElementById('ledgerStartupStatus'))return;
   ledgerStartupWatch.disconnect();
@@ -52,6 +66,7 @@ window.addEventListener('error',event=>{
   const kind=kinds.includes(event.error?.name)?event.error.name:'启动错误';
   const line=event.lineno>0?' · '+event.lineno+':'+event.colno:'';
   ledgerStartupPhase=ledgerStartupStep+'失败（'+kind+line+'）。';
+  setLedgerStartupProgress(0,0);
   showLedgerStartupStatus();
 });
 const ledgerTextScaleKey='sleeping-dragon-ledger-text-scale';
@@ -1279,6 +1294,7 @@ html #dialog.reader-polished:not(.reader-immersive) .story-header{background:var
     <strong class="ledger-startup__title">眠龙勿扰</strong>
     <p role="status">正在打开眠龙记账…</p>
     <div class="ledger-startup__track" aria-hidden="true"></div>
+    <progress class="ledger-startup__progress" id="ledgerStartupProgress" aria-label="聊天记录读取进度" hidden></progress>
     <a href="./" hidden>重新打开</a>
   </div>
 </div></div></main><input type="file" id="chatImage" multiple accept="image/png,image/jpeg,image/webp,image/gif" hidden><div id="homeOrb" class="home-orb" hidden><button type="button" class="home-orb-owl" data-action="homeOrb" aria-label="主页快捷菜单"><svg viewBox="0 0 40 40" aria-hidden="true" focusable="false"><path fill="currentColor" fill-rule="evenodd" d="M20 3C12 3 7 8 7 15c0 2 .5 4 1.5 5.5C5.5 24 5 29 7 32c1.2 1.6 3 1.7 4.6.4 1.2 2 3 3.4 5.1 4l-.8 1.1h-3a1 1 0 0 1 0-2h.5l1-1.2L19 35v2.5a1 1 0 0 0 2 0V35l4.6-.7 1 1.2h.5a1 1 0 0 1 0 2h-3l-.8-1.1c2.1-.6 3.9-2 5.1-4 1.6 1.3 3.4 1.2 4.6-.4 2-3 1.5-8-1.5-11.5A11 11 0 0 0 33 15c0-7-5-12-13-12Zm-5.5 9.5a1.7 1.7 0 1 0 0 3.4 1.7 1.7 0 0 0 0-3.4Zm11 0a1.7 1.7 0 1 0 0 3.4 1.7 1.7 0 0 0 0-3.4ZM20 16l-2 1.8 2 2.4 2-2.4Z"/></svg></button><span id="storyOrbStatus" class="story-orb-status" hidden><strong id="storyOrbLabel"></strong><small id="storyOrbCount" hidden></small></span><button type="button" id="storyOrbJump" data-action="storyOrbJump" hidden>→</button><div id="teaOrbJobs" hidden></div></div><div id="toast" role="status"></div><div id="minchoProgress" hidden><div id="minchoProgressLabel">正在下载明朝字体</div><progress id="minchoProgressBar" max="100" value="0" aria-labelledby="minchoProgressLabel"></progress><output id="minchoPercent">0%</output></div><dialog id="orbQuickDialog"></dialog><dialog id="teaTools" aria-labelledby="teaToolsTitle"></dialog><dialog id="dialog"></dialog><dialog id="modelError"></dialog><dialog id="deviceLock"></dialog><dialog id="calculator" aria-labelledby="calculatorTitle"></dialog>
@@ -8382,6 +8398,7 @@ async function readChatArchive(saved){
   const batchSize=1024;
   let batch=[],batchCount=0,loaded=0;
   const total=chatMessageSegments.flat().reduce((sum,segment)=>sum+segment.count,0);
+  if(chatArchiveLoading)setLedgerStartupProgress(0,total);
   async function readBatch(){
     const rows=await chatArchiveTransaction('readonly',store=>batch.map(({revision,stream,start,count})=>
       store.getAll(IDBKeyRange.bound([revision,stream,start],[revision,stream,start+count-1]))));
@@ -8397,6 +8414,7 @@ async function readChatArchive(saved){
     batch=[];
     batchCount=0;
     if(chatArchiveLoading){
+      setLedgerStartupProgress(loaded,total);
       ledgerStartupPhase='正在读取本机聊天记录（'+loaded+'/'+total+'）。';
       showLedgerStartupStatus(false);
     }
@@ -8787,6 +8805,7 @@ function restoreLocalChatCheckpoint(expectedCheckpoint){
   try{
     if(localStorage.getItem(key)!==expectedCheckpoint)return;
     writeLocalArchive(savedArchive,true);
+    if(!deviceLocked)toast('聊天记录已转回原存档。');
   }catch(error){
     storageError=error?.name==='QuotaExceededError'
       ?'本机存档空间不足，暂时无法转回原存档。聊天记录已保留，可先下载完整备份。'
@@ -10569,8 +10588,11 @@ if(chatArchiveLoading){
     chatArchiveLoading=false;
     finishLedgerStartup();
     if(document.readyState!=='loading')openLedgerSplash();
-    // Let the home page paint before re-saving the recovered archive.
-    requestAnimationFrame(()=>requestAnimationFrame(()=>restoreLocalChatCheckpoint(checkpoint)));
+    if(!archiveRecoveryBlocked&&savedArchive){
+      if(!deviceLocked)toast('正在将聊天记录转回原存档…');
+      // Let the home page paint before re-saving the recovered archive.
+      requestAnimationFrame(()=>requestAnimationFrame(()=>restoreLocalChatCheckpoint(checkpoint)));
+    }
   }).catch(error=>{
     if(!$('ledgerStartupStatus'))return;
     window.dispatchEvent(new ErrorEvent('error',{message:'Ledger startup failed',error}));
