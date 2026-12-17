@@ -8782,6 +8782,18 @@ function writeLocalArchive(archive,checkpoint,finishedTea){
       .catch(error=>console.warn('旧聊天快照清理失败',error));
   }
 }
+function restoreLocalChatCheckpoint(expectedCheckpoint){
+  if(archiveResetting||archiveRecoveryBlocked||archiveChangedElsewhere||!savedArchive)return;
+  try{
+    if(localStorage.getItem(key)!==expectedCheckpoint)return;
+    writeLocalArchive(savedArchive,true);
+  }catch(error){
+    storageError=error?.name==='QuotaExceededError'
+      ?'本机存档空间不足，暂时无法转回原存档。聊天记录已保留，可先下载完整备份。'
+      :'暂时无法转回原存档。聊天记录已保留。';
+    if(!deviceLocked)toast(storageError);
+  }
+}
 function commit(next,{checkpoint=false,finishedTea,onError}={}){
   if(archiveResetting||chatArchiveLoading)return false;
   if(archiveRecoveryBlocked){
@@ -10551,11 +10563,14 @@ if(chatArchiveLoading){
     archiveRecoveryBlocked=true;
     storageError='本机聊天记录暂时无法读取。原始存档已保留，请重新打开后重试。';
   }).finally(()=>{
+    const checkpoint=startupArchive;
     startupArchive='';
     startupArchiveJournal='';
     chatArchiveLoading=false;
     finishLedgerStartup();
     if(document.readyState!=='loading')openLedgerSplash();
+    // Let the home page paint before re-saving the recovered archive.
+    requestAnimationFrame(()=>requestAnimationFrame(()=>restoreLocalChatCheckpoint(checkpoint)));
   }).catch(error=>{
     if(!$('ledgerStartupStatus'))return;
     window.dispatchEvent(new ErrorEvent('error',{message:'Ledger startup failed',error}));
