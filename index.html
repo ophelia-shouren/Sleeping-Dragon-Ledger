@@ -8311,18 +8311,33 @@ function compressLocalArchive(json){
 }
 function parseLocalArchive(saved){
   if(!saved.startsWith(compressedArchivePrefix))return JSON.parse(saved);
-  let json='';
-  let start=compressedArchivePrefix.length;
-  for(let marker=saved.indexOf('\0',start);marker!==-1;marker=saved.indexOf('\0',start)){
-    json+=saved.slice(start,marker);
-    const length=saved.charCodeAt(marker+1),distance=saved.charCodeAt(marker+2);
-    if(!(length>=5&&length<=258&&distance>=length&&distance<=32768&&distance<=json.length))
-      throw new Error('Invalid compressed archive');
-    const previous=json.length-distance;
-    json+=json.slice(previous,previous+length);
-    start=marker+3;
+  const prefixLength=compressedArchivePrefix.length;
+  let decodedLength=saved.length-prefixLength;
+  for(let marker=saved.indexOf('\0',prefixLength);marker!==-1;marker=saved.indexOf('\0',marker+3)){
+    const length=saved.charCodeAt(marker+1);
+    if(!(length>=5&&length<=258)||marker+2>=saved.length)throw Error('Invalid compressed archive');
+    decodedLength+=length-3;
   }
-  return JSON.parse(json+saved.slice(start));
+  const decoded=new Uint16Array(decodedLength);
+  let written=0;
+  for(let index=prefixLength;index<saved.length;index++){
+    const unit=saved.charCodeAt(index);
+    if(unit!==0){
+      decoded[written++]=unit;
+      continue;
+    }
+    const length=saved.charCodeAt(++index),distance=saved.charCodeAt(++index);
+    if(!(distance>=length&&distance<=32768&&distance<=written))throw Error('Invalid compressed archive');
+    const previous=written-distance;
+    decoded.copyWithin(written,previous,previous+length);
+    written+=length;
+  }
+  const chunks=[];
+  const chunkSize=16*1024;
+  for(let offset=0;offset<decoded.length;offset+=chunkSize){
+    chunks.push(String.fromCharCode(...decoded.subarray(offset,offset+chunkSize)));
+  }
+  return JSON.parse(chunks.join(''));
 }
 
 const chatArchiveDBName='sleeping-dragon-chat-archive';
@@ -9700,7 +9715,7 @@ async function loadModels(button,image=false){
 async function archiveFileTask(action,value){
   let worker;
   try{
-    worker=new Worker('./ledger-archive-worker.js');
+    worker=new Worker('./ledger-archive-worker.js?v=archive-text');
   }catch{/* Fall back on WebViews with workers disabled. */}
   if(worker){
     try{
@@ -9712,13 +9727,13 @@ async function archiveFileTask(action,value){
       }).catch(()=>null);
       if(reply){
         if(reply.error)throw Error(reply.error);
-        return reply.result;
+        if(action!=='writeText'||typeof reply.result==='string')return reply.result;
       }
     }finally{worker.terminate();}
   }
-  return action==='read'
-    ?JSON.parse(await value.text())
-    :new Blob([JSON.stringify(value,null,2)],{type:'application/json'});
+  if(action==='read')return JSON.parse(await value.text());
+  const json=JSON.stringify(value,null,2);
+  return action==='writeText'?json:new Blob([json],{type:'application/json'});
 }
 let archiveExporting=false;
 async function archive(includeKeys){
@@ -9771,6 +9786,16 @@ async function archive(includeKeys){
     if(progress?.textContent==='正在读取番外正文…')progress.textContent='';
   }
 }
+function archiveTextBase64(json){
+  const bytes=new TextEncoder().encode(json);
+  // A multiple of three lets each block be encoded without interior padding.
+  const blockSize=24*1024;
+  const encoded=[];
+  for(let offset=0;offset<bytes.length;offset+=blockSize){
+    encoded.push(btoa(String.fromCharCode(...bytes.subarray(offset,offset+blockSize))));
+  }
+  return encoded.join('');
+}
 async function downloadArchive(includeKeys,skipStories=false){
   if(chatArchiveLoading||archiveRecoveryBlocked&&!savedArchive)throw Error('请先恢复本机聊天存档，再下载完整备份。');
   const current=state;
@@ -9786,10 +9811,17 @@ async function downloadArchive(includeKeys,skipStories=false){
   const data=includeKeys?snapshot:{...snapshot,kindroid:{...snapshot.kindroid,key:''},imageApi:{...snapshot.imageApi,key:''},profiles:snapshot.profiles.map(x=>({...x,key:''}))};
   const progress=$('archiveExportStatus');
   if(progress)progress.textContent='正在生成备份…';
+  const name='sleeping-dragon-'+dateString()+(includeKeys?'-with-keys':'')+'.json';
+  if(typeof window.LedgerExport?.save==='function'){
+    const json=await archiveFileTask('writeText',data);
+    if(deviceLocked)return;
+    window.LedgerExport.save(archiveTextBase64(json),name,'application/json');
+    return;
+  }
   const blob=await archiveFileTask('write',data);
   if(deviceLocked)return;
   const url=URL.createObjectURL(blob);
-  const a=document.createElement('a');a.href=url;a.download='sleeping-dragon-'+dateString()+(includeKeys?'-with-keys':'')+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),3000);
+  const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),3000);
 }
 async function changeArchiveStoryBodies(articles,removed=[]){
   const db=await storyDraftDB();
