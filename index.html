@@ -10419,8 +10419,7 @@ function openLedgerSplash(){
   const params=new URLSearchParams(location.search);
   const key='ledger-splash-entered-v3';
   const mobile=enableMobileColorScheme();
-  const nativeApp=typeof window.LedgerExport?.save==='function';
-  if(nativeApp||!mobile||state.skin!=='astral'||page!=='home'||deviceLocked||params.has('skipSplash')||document.querySelector('dialog:modal')){
+  if(!mobile||state.skin!=='astral'||page!=='home'||deviceLocked||params.has('skipSplash')||document.querySelector('dialog:modal')){
     showLedgerReleaseNotice();
     return;
   }
