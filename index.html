@@ -1366,7 +1366,7 @@ const userDefaults=()=>({avatar:'',frame:frameDefaults()});
 const contactDefaults=(id,name='')=>({id,name,nickname:'',gender:'',personality:'',description:'',speechRules:'',relationship:'',charRelations:[],preset:'',...userDefaults(),messages:[],draft:'',...memoryDefaults()});
 const threads=new Map();
 const chatStreamPreviews=new Map();
-const replyErrors=new Map();
+const replyErrors=new Map(),pendingPrivateReplies=new WeakMap();
 let activeContact='', pendingShare='';
 const contact=id=>state.contacts.find(c=>c.id===id);
 const displayName=c=>c.nickname||c.name||'未命名角色';
@@ -3592,7 +3592,9 @@ function chat(){
   const selected=messageSelection(c,mode,session.messages);
   return (state.skin==='astral'?astralChatRoster(c):'')+'<section class="panel chat-thread"><div class="chat-top"><button data-action="contacts" aria-label="返回通讯录">‹</button>'+avatarButton(c.id,c,{edit:true,poke:mode==='cards'})+'<div class="chat-name"><h2>'+esc(name)+'</h2>'+(mode==='cards'?cardPackStatusMarkup(c):'')+'</div>'+passiveAvatar(chatUser,'user-avatar')+'<div class="chat-tools"><button class="star-button" data-action="chatDirectory" aria-label="打开私聊设置" title="私聊设置">★</button></div></div>'+
     messageActionBar(selected)+'<div id="messages" class="messages" tabindex="-1">'+privateChatHistory(c,mode,session,prefs,selected,typing)+'</div>'+
-    (ai&&c.provider!=='kindroid'&&!busy&&!lock&&c.messages.at(-1)?.role==='user'?'<div class="notice">'+esc(replyErrors.has(c.id)?'上一封信未收到回信。':'上一封信尚无回信。')+' <button data-action="retry">重试回信</button></div>':'')+
+    (ai&&c.provider!=='kindroid'&&!busy&&!lock&&c.messages.at(-1)?.role==='user'?(pendingPrivateReplies.has(c.messages)
+      ?'<div class="notice" role="status">已收到回信，暂未存入本机。 <button data-action="retry">重试保存</button></div>'
+      :'<div class="notice">'+esc(replyErrors.has(c.id)?'上一封信未收到回信。':'上一封信尚无回信。')+' <button data-action="retry">重试回信</button></div>'):'')+
     (mysteryChatBlocked([c.id])?'<p class="notice" role="status">绑定世界书已关闭。重新启用后可继续聊天。</p>':lock?teaLockNotice(lock):'<form id="chatForm"><label>写信<textarea data-draft="'+esc(c.id)+'" name="message" placeholder="写给你的角色…">'+esc(session.draft)+'</textarea></label>'+quoteDraft(c.id,mode)+chatAttachments(c,busy)+'</form>')+'</section>';
 }
 function privateChatHistory(c,mode,session,prefs,selected,typing){
@@ -3982,6 +3984,17 @@ async function send(retry=false,reroll=null,gameTurn=null){
   if(localConfig(c).mode!=='ai'){if(!retry)sendLocalChat(c);return;}
   if(threads.has(c.id))return;
   if(c.provider==='kindroid')return sendKindroid(c,retry,reroll,gameTurn);
+  const pending=pendingPrivateReplies.get(c.messages);
+  if(retry&&pending){
+    if(replaceContact(c.id,{messages:[...c.messages,pending]})){
+      pendingPrivateReplies.delete(c.messages);
+      replyErrors.delete(c.id);
+      autoTranslateMessage(c.id,c.messages.length);
+      summarizeMemories(c.id);
+    }
+    render();
+    return;
+  }
   const p=profileFor(c);
   if(!p){toast('请为该角色选择可用的模型预设。');return;}
   const content=gameTurn?.content??c.draft.trim();
@@ -4048,7 +4061,12 @@ async function send(retry=false,reroll=null,gameTurn=null){
     if(!latest||chatHistoryWithoutTranslations(latest.messages)!==chatHistoryWithoutTranslations(reroll?c.messages:history))throw Error('会话记录已在另一标签页更新，请核对后再发送。');
     const message={role:'assistant',sentAt:reroll?c.messages[reroll.index]?.sentAt:Date.now(),content:typeof gameResult==='string'?gameResult+'\n'+reply:reply,name,chatCard:card||undefined};
     const update=reroll?{messages:latest.messages.map((m,i)=>i===reroll.index?{...m,...message}:m),...memoryAfterMessageChange(latest,reroll.index)}:{messages:[...latest.messages,message]};
-    if(!replaceContact(c.id,update))throw Error('收到回复，但写入本机存档失败。');
+    if(!replaceContact(c.id,update)){
+      if(reroll)throw Error('收到回复，但写入本机存档失败。');
+      pendingPrivateReplies.set(latest.messages,message);
+      return;
+    }
+    pendingPrivateReplies.delete(latest.messages);
     autoTranslateMessage(c.id,reroll?reroll.index:contact(c.id).messages.length-1);
   }catch(e){
     const message=e instanceof SyntaxError?'API 返回的内容无法解析。':e.message||'回信失败。';
@@ -4060,7 +4078,7 @@ async function send(retry=false,reroll=null,gameTurn=null){
   }finally{
     preview?.close();
     threads.delete(c.id);
-    if(!reroll)summarizeMemories(c.id);
+    if(!reroll&&!pendingPrivateReplies.has(contact(c.id)?.messages))summarizeMemories(c.id);
     if(page==='chat'&&(!activeContact||activeContact===c.id)){
       const input=document.querySelector('#chatForm textarea');
       const focused=input&&document.activeElement===input, cursor=focused?[input.selectionStart,input.selectionEnd]:null;
@@ -8241,6 +8259,47 @@ const chatDraftKey=key+'-chat-drafts';
 const pendingChatDrafts=new Map();
 const archiveJournalKey=key+'-journal';
 const archiveJournalLimit=192*1024;
+const compressedArchivePrefix='ledger-lz1:';
+// JSON has no literal NUL; reserve it for a length and backward distance.
+function compressLocalArchive(json){
+  const positions=new Int32Array(65536).fill(-1);
+  const chunks=[compressedArchivePrefix];
+  let literalStart=0;
+  for(let index=0;index+4<=json.length;){
+    const hash=(json.charCodeAt(index)*31+json.charCodeAt(index+1)*127+
+      json.charCodeAt(index+2)*8191+json.charCodeAt(index+3))&65535;
+    const previous=positions[hash];
+    positions[hash]=index;
+    const distance=index-previous;
+    let length=0;
+    if(previous>=0&&distance<=32768){
+      const limit=Math.min(258,json.length-index,distance);
+      while(length<limit&&json[index+length]===json[previous+length])length++;
+    }
+    if(length<5){index++;continue;}
+    chunks.push(json.slice(literalStart,index),String.fromCharCode(0,length,distance));
+    index+=length;
+    literalStart=index;
+  }
+  chunks.push(json.slice(literalStart));
+  return chunks.join('');
+}
+function parseLocalArchive(saved){
+  if(!saved.startsWith(compressedArchivePrefix))return JSON.parse(saved);
+  let json='';
+  let start=compressedArchivePrefix.length;
+  for(let marker=saved.indexOf('\0',start);marker!==-1;marker=saved.indexOf('\0',start)){
+    json+=saved.slice(start,marker);
+    const length=saved.charCodeAt(marker+1),distance=saved.charCodeAt(marker+2);
+    if(!(length>=5&&length<=258&&distance>=length&&distance<=32768&&distance<=json.length))
+      throw new Error('Invalid compressed archive');
+    const previous=json.length-distance;
+    json+=json.slice(previous,previous+length);
+    start=marker+3;
+  }
+  return JSON.parse(json+saved.slice(start));
+}
+
 let archiveRevision='',archiveJournal='',archiveChanges=[],savedArchive,archiveChangedElsewhere=false,archiveRecoveryBlocked=false;
 ledgerStartupPhase='正在读取本机存档。';
 let state = initial(), storageError = '';
@@ -8248,7 +8307,7 @@ try{
   const saved=localStorage.getItem(key);
   archiveJournal=localStorage.getItem(archiveJournalKey)||'';
   if(saved){
-    const raw=JSON.parse(saved);
+    const raw=parseLocalArchive(saved);
     archiveRevision=typeof raw.localRevision==='string'?raw.localRevision:'';
     delete raw.localRevision;
     let entry=raw.chatImportUndo;
@@ -8264,7 +8323,7 @@ try{
     }catch(error){
       if(!archiveJournal)throw error;
       archiveRecoveryBlocked=true;
-      const baseline=JSON.parse(saved);
+      const baseline=parseLocalArchive(saved);
       state=validate(baseline);
       entry=baseline.chatImportUndo;
       storageError='近期本机修改暂未恢复。原始记录已保留，请到存档管理下载恢复文件。';
@@ -8461,7 +8520,7 @@ function replayLocalArchive(saved,raw,journalText){
     const normalized=removeRepeatedRecoveryMemories(raw);
     return {data:validate(raw),entry:raw.chatImportUndo,normalized};
   }catch{
-    const baseline=JSON.parse(saved);
+    const baseline=parseLocalArchive(saved);
     const normalized=validate(baseline);
     if(Object.hasOwn(baseline,'chatImportUndo'))normalized.chatImportUndo=baseline.chatImportUndo;
     applyArchiveChanges(normalized,JSON.parse(journalText).changes);
@@ -8479,7 +8538,7 @@ function importArchiveRecovery(file){
   if(threads.size||memoryJobs.size||mergeJobs.size||storyJob||teaBusy.size)throw Error('请等当前生成完成后再导入恢复文件。');
   let recovered;
   try{
-    const raw=JSON.parse(file.archive);
+    const raw=parseLocalArchive(file.archive);
     const journal=JSON.parse(file.journal);
     if(!raw.localRevision||journal.revision!==raw.localRevision||!Array.isArray(journal.changes))throw Error('invalid journal');
     recovered=replayLocalArchive(file.archive,raw,file.journal);
@@ -8561,12 +8620,21 @@ function writeLocalArchive(archive,checkpoint,finishedTea){
     }
   }
   const revision=crypto.randomUUID();
+  const json=serializeLocalArchive({...archive,localRevision:revision});
   try{
-    localStorage.setItem(key,serializeLocalArchive({...archive,localRevision:revision}));
+    localStorage.setItem(key,json);
   }catch(error){
-    if(error?.name!=='QuotaExceededError'||!fallbackJournal)throw error;
-    saveJournal(fallbackJournal);
-    return;
+    if(error?.name!=='QuotaExceededError')throw error;
+    // setItem replaces the prior snapshot atomically. Keep its journal until the replacement succeeds.
+    try{
+      const compressed=compressLocalArchive(json);
+      if(compressed.length>=json.length)throw error;
+      localStorage.setItem(key,compressed);
+    }catch(compressionError){
+      if(compressionError?.name!=='QuotaExceededError'||!fallbackJournal)throw compressionError;
+      saveJournal(fallbackJournal);
+      return;
+    }
   }
   // Older journal entries belong to the previous revision even if the page closes here.
   archiveRevision=revision;archiveChanges=[];
