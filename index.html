@@ -30,7 +30,7 @@ function enableMobileColorScheme(){
   }
   return true;
 }
-let ledgerStartupPhase='仍在载入网页。';
+let ledgerStartupPhase='仍在载入网页。',ledgerStartupStep='载入网页';
 function showLedgerStartupStatus(allowRetry=true){
   const status=document.getElementById('ledgerStartupStatus');
   if(!status)return;
@@ -43,7 +43,10 @@ function showLedgerStartupStatus(allowRetry=true){
 setTimeout(showLedgerStartupStatus,8000);
 window.addEventListener('error',event=>{
   if(!event.message||!document.getElementById('ledgerStartupStatus'))return;
-  ledgerStartupPhase='眠龙记账初始化遇到错误，可以重新打开。';
+  const kinds=['TypeError','ReferenceError','SyntaxError','RangeError','QuotaExceededError','SecurityError','InvalidStateError'];
+  const kind=kinds.includes(event.error?.name)?event.error.name:'启动错误';
+  const line=event.lineno>0?' · '+event.lineno+':'+event.colno:'';
+  ledgerStartupPhase=ledgerStartupStep+'失败（'+kind+line+'）。';
   showLedgerStartupStatus();
 });
 const ledgerTextScaleKey='sleeping-dragon-ledger-text-scale';
@@ -8372,6 +8375,7 @@ async function expandChatArchive(saved){
   return saved?.startsWith(chatArchivePrefix)?serializeLocalArchive(await readChatArchive(saved)):saved;
 }
 let archiveRevision='',archiveJournal='',archiveChanges=[],savedArchive,archiveChangedElsewhere=false,archiveRecoveryBlocked=false;
+ledgerStartupStep='读取本机存档';
 ledgerStartupPhase='正在读取本机存档。';
 let state = initial(), storageError = '';
 function loadLocalArchive(readSnapshot,journal){
@@ -10438,18 +10442,21 @@ window.addEventListener('storage',e=>{
 $('calculator').addEventListener('keydown',e=>{
   if(e.target.id==='calcExpression'&&e.key==='Enter'&&!e.isComposing){e.preventDefault();calculatorAction('=');}
 });
-setSiteMenu(desktopSiteMenu.matches);
-desktopSiteMenu.addEventListener('change',event=>setSiteMenu(event.matches));
-initHomeOrb();
-initBillSelection();
+function initializeLedgerControls(){
+  setSiteMenu(desktopSiteMenu.matches);
+  desktopSiteMenu.addEventListener('change',event=>setSiteMenu(event.matches));
+  initHomeOrb();
+  initBillSelection();
+  initMessageTools();
+}
 window.addEventListener('ledger-story-open',()=>{
   nativeStoryOpenPending=true;
   if(storyJob||!localStorage.getItem(nativeStoryKey))openNativeStory();
 });
 function finishLedgerStartup(){
-  initMessageTools();
-  setTimeout(scheduleSharedMemory,1200);
+  ledgerStartupStep='检查设备锁';
   initDeviceLock();
+  setTimeout(scheduleSharedMemory,1200);
   resetIdleTimer();
   resumeNativeStory().catch(error=>toast(error.message));
   document.addEventListener('visibilitychange',()=>{
@@ -10466,8 +10473,10 @@ function finishLedgerStartup(){
     refreshStoryOrb();
     resetIdleTimer();
   });
+  ledgerStartupStep='显示首页';
   ledgerStartupPhase='正在准备首页。';
   render();
+  try{initializeLedgerControls();}catch(error){console.warn('部分首页交互初始化失败',error);}
   $('ledgerOnlineScript').addEventListener('load',()=>{
     if(page==='chat'&&!activeContact&&!$('dialog').open)render();
   },{once:true});
@@ -10475,6 +10484,7 @@ function finishLedgerStartup(){
   requestAnimationFrame(()=>requestAnimationFrame(()=>void initializeArchiveAppearance()));
 }
 if(chatArchiveLoading){
+  ledgerStartupStep='读取本机聊天记录';
   ledgerStartupPhase='正在读取本机聊天记录。';
   showLedgerStartupStatus(false);
   readChatArchive(startupArchive).then(archive=>{
@@ -10500,6 +10510,9 @@ if(chatArchiveLoading){
     chatArchiveLoading=false;
     finishLedgerStartup();
     if(document.readyState!=='loading')openLedgerSplash();
+  }).catch(error=>{
+    if(!$('ledgerStartupStatus'))return;
+    window.dispatchEvent(new ErrorEvent('error',{message:'Ledger startup failed',error}));
   });
 }else finishLedgerStartup();
 
