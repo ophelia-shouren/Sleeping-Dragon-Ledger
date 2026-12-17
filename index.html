@@ -8480,7 +8480,9 @@ try{
   startupArchive=localStorage.getItem(key);
   startupArchiveJournal=localStorage.getItem(archiveJournalKey)||'';
 }catch{storageError='暂时无法访问本机存档。';}
-chatArchiveLoading=Boolean(startupArchive?.startsWith(chatArchivePrefix));
+const startupUsesChatDatabase=Boolean(startupArchive?.startsWith(chatArchivePrefix));
+chatArchiveLoading=startupUsesChatDatabase||Boolean(startupArchive?.startsWith(compressedArchivePrefix))||
+  (startupArchive?.length||0)+startupArchiveJournal.length>=512*1024;
 if(!chatArchiveLoading){
   loadLocalArchive(startupArchive?()=>parseLocalArchive(startupArchive):null,startupArchiveJournal);
   startupArchive='';
@@ -8497,7 +8499,6 @@ function loadLocalChatDrafts(){
     }
   }catch{/* Ignore a malformed draft without affecting the archive. */}
 }
-if(!chatArchiveLoading)loadLocalChatDrafts();
 let page=new URL(location.href).searchParams.has('onlineInvite')?'chat':'home', period='week', anchor='', toastTimer;
 const esc = value => String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money = cents => '¥'+(cents/100).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -10560,7 +10561,7 @@ function finishLedgerStartup(){
   // Paint the home page before reading image contents from the local database.
   requestAnimationFrame(()=>requestAnimationFrame(()=>void initializeArchiveAppearance()));
 }
-if(chatArchiveLoading){
+if(startupUsesChatDatabase){
   ledgerStartupStep='读取本机聊天记录';
   ledgerStartupPhase='正在读取本机聊天记录。';
   showLedgerStartupStatus(false);
@@ -10597,7 +10598,28 @@ if(chatArchiveLoading){
     if(!$('ledgerStartupStatus'))return;
     window.dispatchEvent(new ErrorEvent('error',{message:'Ledger startup failed',error}));
   });
-}else finishLedgerStartup();
+}else if(chatArchiveLoading){
+  ledgerStartupStep='读取本机存档';
+  ledgerStartupPhase='正在读取本机存档。';
+  showLedgerStartupStatus(false);
+  function openLocalCheckpoint(){
+    if(!chatArchiveLoading)return;
+    clearTimeout(startupReadTimer);
+    loadLocalArchive(startupArchive?()=>parseLocalArchive(startupArchive):null,startupArchiveJournal);
+    loadLocalChatDrafts();
+    startupArchive='';
+    startupArchiveJournal='';
+    chatArchiveLoading=false;
+    finishLedgerStartup();
+    if(document.readyState!=='loading')openLedgerSplash();
+  }
+  // Allow the reading stage to paint, even when the archive then takes time to parse.
+  const startupReadTimer=setTimeout(openLocalCheckpoint,150);
+  requestAnimationFrame(()=>requestAnimationFrame(openLocalCheckpoint));
+}else{
+  loadLocalChatDrafts();
+  finishLedgerStartup();
+}
 
 function billImageData(file){
   if(!file||!['image/jpeg','image/png','image/webp','image/gif'].includes(file.type))
