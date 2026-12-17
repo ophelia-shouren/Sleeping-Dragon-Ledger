@@ -31,10 +31,11 @@ function enableMobileColorScheme(){
   return true;
 }
 let ledgerStartupPhase='仍在载入网页。';
-function showLedgerStartupStatus(){
+function showLedgerStartupStatus(allowRetry=true){
   const status=document.getElementById('ledgerStartupStatus');
   if(!status)return;
   status.querySelector('p').textContent=ledgerStartupPhase;
+  if(!allowRetry)return;
   const retry=status.querySelector('a');
   retry.href=location.href;
   retry.hidden=false;
@@ -8302,7 +8303,7 @@ function parseLocalArchive(saved){
 
 const chatArchiveDBName='sleeping-dragon-chat-archive';
 const chatArchivePrefix='ledger-chats-v1:';
-let chatArchiveLoading=false,chatArchiveTimer,chatArchiveRunning=false;
+let chatArchiveLoading=false;
 function chatArchiveTransaction(mode,run){
   return new Promise((resolve,reject)=>{
     const request=indexedDB.open(chatArchiveDBName,1);
@@ -8343,8 +8344,7 @@ async function removeChatArchiveSegments(segments){
     for(const segment of segments)store.delete(chatArchiveRange(segment));
   });
 }
-async function expandChatArchive(saved){
-  if(!saved?.startsWith(chatArchivePrefix))return saved;
+async function readChatArchive(saved){
   const archive=parseLocalArchive(saved.slice(chatArchivePrefix.length));
   const {chatMessageSegments}=archive;
   const streams=[...archiveMessageStreams(archive)];
@@ -8366,94 +8366,26 @@ async function expandChatArchive(saved){
     });
   });
   delete archive.chatMessageSegments;
-  return serializeLocalArchive(archive);
+  return archive;
 }
-async function compactChatArchive(){
-  if(chatArchiveRunning||chatArchiveLoading||archiveResetting||archiveRecoveryBlocked||archiveChangedElsewhere||!savedArchive)return;
-  const original=localStorage.getItem(key);
-  const previous=chatArchiveSegments(original);
-  if(!original||(previous.length&&!archiveChanges.length))return;
-  const journal=archiveJournal;
-  const source=savedArchive;
-  const revision=crypto.randomUUID();
-  const serialized=serializeLocalArchive({...source,localRevision:revision});
-  const index=JSON.parse(serialized);
-  const streams=[...archiveMessageStreams(index)];
-  const messages=streams.map(stream=>stream.messages);
-  if(!messages.some(history=>history.length)&&!previous.length)return;
-  chatArchiveRunning=true;
-  const staged=[];
-  let published=false;
-  try{
-    const baseline=previous.length?[...archiveMessageStreams(JSON.parse(await expandChatArchive(original)))]:[];
-    const retained=new Set();
-    const changes=messages.map((history,stream)=>{
-      const base=baseline[stream]?.messages;
-      const segments=previous[stream]||[];
-      const canAppend=base&&base.length<=history.length&&segments.length<32&&
-        base.every((message,index)=>JSON.stringify(message)===JSON.stringify(history[index]));
-      const prefix=canAppend?base.length:0;
-      const reused=canAppend?segments:[];
-      for(const segment of reused)retained.add(segment);
-      const suffix=history.slice(prefix);
-      if(!suffix.length)return reused;
-      const segment={revision,stream,count:suffix.length};
-      staged.push({segment,messages:suffix});
-      return [...reused,segment];
-    });
-    streams.forEach(stream=>{stream.messages=[];});
-    index.chatMessageSegments=changes;
-    const metadata=JSON.stringify(index);
-    const compressed=compressLocalArchive(metadata);
-    const compact=chatArchivePrefix+(compressed.length<metadata.length?compressed:metadata);
-    if(staged.length){
-      await chatArchiveTransaction('readwrite',store=>{
-        for(const {segment:{stream},messages} of staged){
-          messages.forEach((message,index)=>store.add({index,message},[revision,stream,index]));
-        }
-      });
-    }
-    if(await expandChatArchive(compact)!==serialized)throw Error('聊天存档校验失败');
-    if(archiveResetting||archiveChangedElsewhere||source!==savedArchive||journal!==archiveJournal||
-      original!==localStorage.getItem(key)||journal!==(localStorage.getItem(archiveJournalKey)||'')){
-      if(!archiveResetting&&!archiveChangedElsewhere)scheduleChatArchiveCompaction();
-      return;
-    }
-    localStorage.setItem(key,compact);
-    published=true;
-    archiveRevision=revision;
-    archiveChanges=[];
-    localStorage.removeItem(archiveJournalKey);
-    archiveJournal='';
-    await removeChatArchiveSegments(previous.flat().filter(segment=>!retained.has(segment)));
-  }finally{
-    chatArchiveRunning=false;
-    if(!published)await removeChatArchiveSegments(staged.map(({segment})=>segment));
-  }
+async function expandChatArchive(saved){
+  return saved?.startsWith(chatArchivePrefix)?serializeLocalArchive(await readChatArchive(saved)):saved;
 }
-function scheduleChatArchiveCompaction(){
-  clearTimeout(chatArchiveTimer);
-  chatArchiveTimer=setTimeout(()=>{
-    chatArchiveTimer=undefined;
-    compactChatArchive().catch(error=>console.warn('聊天存档迁移失败，已保留当前存档',error));
-  },3000);
-}
-
 let archiveRevision='',archiveJournal='',archiveChanges=[],savedArchive,archiveChangedElsewhere=false,archiveRecoveryBlocked=false;
 ledgerStartupPhase='正在读取本机存档。';
 let state = initial(), storageError = '';
-function loadLocalArchive(saved,journal){
+function loadLocalArchive(readSnapshot,journal){
   try{
     archiveJournal=journal;
-    if(saved){
-      const raw=parseLocalArchive(saved);
+    if(readSnapshot){
+      const raw=readSnapshot();
       archiveRevision=typeof raw.localRevision==='string'?raw.localRevision:'';
       delete raw.localRevision;
       let entry=raw.chatImportUndo;
       try{
         const journal=archiveRevision&&archiveJournal?JSON.parse(archiveJournal):null;
         if(journal?.revision===archiveRevision){
-          const recovered=replayLocalArchive(saved,raw,archiveJournal);
+          const recovered=replayLocalArchive(readSnapshot,raw,archiveJournal);
           state=recovered.data;
           entry=recovered.entry;
           if(recovered.normalized)archiveRevision='';
@@ -8462,7 +8394,7 @@ function loadLocalArchive(saved,journal){
       }catch(error){
         if(!archiveJournal)throw error;
         archiveRecoveryBlocked=true;
-        const baseline=parseLocalArchive(saved);
+        const baseline=readSnapshot();
         state=validate(baseline);
         entry=baseline.chatImportUndo;
         storageError='近期本机修改暂未恢复。原始记录已保留，请到存档管理下载恢复文件。';
@@ -8482,7 +8414,7 @@ try{
 }catch{storageError='暂时无法访问本机存档。';}
 chatArchiveLoading=Boolean(startupArchive?.startsWith(chatArchivePrefix));
 if(!chatArchiveLoading){
-  loadLocalArchive(startupArchive,startupArchiveJournal);
+  loadLocalArchive(startupArchive?()=>parseLocalArchive(startupArchive):null,startupArchiveJournal);
   startupArchive='';
   startupArchiveJournal='';
 }
@@ -8668,13 +8600,13 @@ function removeRepeatedRecoveryMemories(archive){
   }
   return changed;
 }
-function replayLocalArchive(saved,raw,journalText){
+function replayLocalArchive(readSnapshot,raw,journalText){
   try{
     applyArchiveChanges(raw,JSON.parse(journalText).changes);
     const normalized=removeRepeatedRecoveryMemories(raw);
     return {data:validate(raw),entry:raw.chatImportUndo,normalized};
   }catch{
-    const baseline=parseLocalArchive(saved);
+    const baseline=readSnapshot();
     const normalized=validate(baseline);
     if(Object.hasOwn(baseline,'chatImportUndo'))normalized.chatImportUndo=baseline.chatImportUndo;
     applyArchiveChanges(normalized,JSON.parse(journalText).changes);
@@ -8696,7 +8628,7 @@ async function importArchiveRecovery(file){
     const raw=parseLocalArchive(expanded);
     const journal=JSON.parse(file.journal);
     if(!raw.localRevision||journal.revision!==raw.localRevision||!Array.isArray(journal.changes))throw Error('invalid journal');
-    recovered=replayLocalArchive(expanded,raw,file.journal);
+    recovered=replayLocalArchive(()=>parseLocalArchive(expanded),raw,file.journal);
   }catch{
     throw Error('已识别为恢复文件，但其中的近期修改无法合并。原始存档仍保留，请留存这份恢复文件。');
   }
@@ -8769,7 +8701,6 @@ function writeLocalArchive(archive,checkpoint,finishedTea){
       if(journal.length<=archiveJournalLimit&&(finishedTea||archiveChanges.length<256)){
         try{
           saveJournal(journal);
-          if(!chatArchiveTimer||archiveChanges.length>=24||journal.length>=24*1024)scheduleChatArchiveCompaction();
           return;
         }catch(error){if(error?.name!=='QuotaExceededError')throw error;}
       }else fallbackJournal=journal;
@@ -8800,7 +8731,6 @@ function writeLocalArchive(archive,checkpoint,finishedTea){
     removeChatArchiveSegments(chatArchiveSegments(previousCheckpoint).flat())
       .catch(error=>console.warn('旧聊天快照清理失败',error));
   }
-  scheduleChatArchiveCompaction();
 }
 function commit(next,{checkpoint=false,finishedTea,onError}={}){
   if(archiveResetting||chatArchiveLoading)return false;
@@ -9356,7 +9286,6 @@ function confirmArchiveFormat(){
 async function formatArchive(){
   if(deviceLocked||page!=='backup'||archiveResetting)return;
   archiveResetting=true;
-  clearTimeout(chatArchiveTimer);
   clearTimeout(draftSaveTimer);draftSaveTimer=undefined;
   try{
     if(storyJob)storyJob.controller.abort();
@@ -10544,12 +10473,22 @@ function finishLedgerStartup(){
   },{once:true});
   // Paint the home page before reading image contents from the local database.
   requestAnimationFrame(()=>requestAnimationFrame(()=>void initializeArchiveAppearance()));
-  scheduleChatArchiveCompaction();
 }
 if(chatArchiveLoading){
   ledgerStartupPhase='正在读取本机聊天记录。';
-  expandChatArchive(startupArchive).then(saved=>{
-    loadLocalArchive(saved,startupArchiveJournal);
+  showLedgerStartupStatus(false);
+  readChatArchive(startupArchive).then(archive=>{
+    let original;
+    if(startupArchiveJournal){
+      original=typeof structuredClone==='function'?structuredClone(archive):JSON.parse(JSON.stringify(archive));
+    }
+    let firstRead=true;
+    const readSnapshot=()=>{
+      if(firstRead){firstRead=false;return archive;}
+      if(!original)throw Error('缺少完整聊天存档。');
+      return typeof structuredClone==='function'?structuredClone(original):JSON.parse(JSON.stringify(original));
+    };
+    loadLocalArchive(readSnapshot,startupArchiveJournal);
     if(!savedArchive)archiveRecoveryBlocked=true;
     loadLocalChatDrafts();
   }).catch(()=>{
