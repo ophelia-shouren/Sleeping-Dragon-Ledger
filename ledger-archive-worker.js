@@ -3,7 +3,7 @@ self.onmessage=async ({data:{action,value}})=>{
     let result;
     if(action==='read')result=JSON.parse(await value.text());
     else{
-      const json=JSON.stringify(value,null,2);
+      const json=JSON.stringify(value,null,action==='writeText'?0:2);
       result=action==='writeText'?json:new Blob([json],{type:'application/json'});
     }
     self.postMessage({result});
