@@ -40,7 +40,12 @@ function showLedgerStartupStatus(allowRetry=true){
   retry.href=location.href;
   retry.hidden=false;
 }
-setTimeout(showLedgerStartupStatus,8000);
+const ledgerStartupWatch=new MutationObserver(()=>{
+  if(!document.getElementById('ledgerStartupStatus'))return;
+  ledgerStartupWatch.disconnect();
+  setTimeout(showLedgerStartupStatus,8000);
+});
+ledgerStartupWatch.observe(document.documentElement,{childList:true,subtree:true});
 window.addEventListener('error',event=>{
   if(!event.message||!document.getElementById('ledgerStartupStatus'))return;
   const kinds=['TypeError','ReferenceError','SyntaxError','RangeError','QuotaExceededError','SecurityError','InvalidStateError'];
@@ -8310,16 +8315,35 @@ let chatArchiveLoading=false;
 function chatArchiveTransaction(mode,run){
   return new Promise((resolve,reject)=>{
     const request=indexedDB.open(chatArchiveDBName,1);
-    request.onupgradeneeded=()=>request.result.createObjectStore('messages');
-    request.onerror=()=>reject(request.error);
-    request.onblocked=()=>reject(Error('聊天存储暂不可用'));
+    let settled=false,db,tx;
+    const timer=mode==='readonly'?setTimeout(()=>fail(Error('读取聊天存储超时')),12000):undefined;
+    function finish(error,value){
+      if(settled)return;
+      settled=true;
+      clearTimeout(timer);
+      db?.close();
+      if(error)reject(error);
+      else resolve(value);
+    }
+    function fail(error){
+      finish(error);
+      try{tx?.abort();}catch{/* The transaction has already ended. */}
+    }
+    request.onupgradeneeded=()=>{
+      if(settled)request.transaction.abort();
+      else request.result.createObjectStore('messages');
+    };
+    request.onerror=()=>fail(request.error);
+    request.onblocked=()=>fail(Error('聊天存储暂不可用'));
     request.onsuccess=()=>{
-      const db=request.result;
-      const tx=db.transaction('messages',mode);
-      let result;
-      tx.oncomplete=()=>{db.close();resolve(Array.isArray(result)?result.map(item=>item.result):result?.result);};
-      tx.onabort=()=>{db.close();reject(tx.error||Error('聊天存储操作中断'));};
-      try{result=run(tx.objectStore('messages'));}catch(error){tx.abort();reject(error);}
+      db=request.result;
+      if(settled){db.close();return;}
+      try{
+        tx=db.transaction('messages',mode);
+        const result=run(tx.objectStore('messages'));
+        tx.oncomplete=()=>finish(null,Array.isArray(result)?result.map(item=>item.result):result?.result);
+        tx.onabort=()=>fail(tx.error||Error('聊天存储操作中断'));
+      }catch(error){fail(error);}
     };
   });
 }
@@ -8355,19 +8379,41 @@ async function readChatArchive(saved){
      !chatMessageSegments.every(segments=>Array.isArray(segments)&&segments.every(({revision,stream,count})=>
        typeof revision==='string'&&Number.isSafeInteger(stream)&&stream>=0&&Number.isSafeInteger(count)&&count>0)))
     throw Error('聊天存档索引无效');
-  const segments=chatMessageSegments.flat();
-  const rows=await chatArchiveTransaction('readonly',store=>segments.map(segment=>store.getAll(chatArchiveRange(segment))));
-  let offset=0;
-  streams.forEach((stream,streamIndex)=>{
-    stream.messages=chatMessageSegments[streamIndex].flatMap(segment=>{
-      const records=rows[offset++];
-      if(records.length!==segment.count)throw Error('聊天存档记录不完整');
-      return records.map(({index,message},rowIndex)=>{
-        if(index!==rowIndex||!message)throw Error('聊天存档记录不完整');
-        return message;
+  const batchSize=1024;
+  let batch=[],batchCount=0,loaded=0;
+  const total=chatMessageSegments.flat().reduce((sum,segment)=>sum+segment.count,0);
+  async function readBatch(){
+    const rows=await chatArchiveTransaction('readonly',store=>batch.map(({revision,stream,start,count})=>
+      store.getAll(IDBKeyRange.bound([revision,stream,start],[revision,stream,start+count-1]))));
+    batch.forEach(({target,start,count},i)=>{
+      const records=rows[i];
+      if(records.length!==count)throw Error('聊天存档记录不完整');
+      records.forEach(({index,message},rowIndex)=>{
+        if(index!==start+rowIndex||!message)throw Error('聊天存档记录不完整');
+        target.push(message);
       });
     });
-  });
+    loaded+=batchCount;
+    batch=[];
+    batchCount=0;
+    if(chatArchiveLoading){
+      ledgerStartupPhase='正在读取本机聊天记录（'+loaded+'/'+total+'）。';
+      showLedgerStartupStatus(false);
+    }
+  }
+  for(const [streamIndex,stream] of streams.entries()){
+    stream.messages=[];
+    for(const segment of chatMessageSegments[streamIndex]){
+      for(let start=0;start<segment.count;){
+        const count=Math.min(segment.count-start,batchSize-batchCount);
+        batch.push({...segment,start,count,target:stream.messages});
+        start+=count;
+        batchCount+=count;
+        if(batchCount===batchSize)await readBatch();
+      }
+    }
+  }
+  if(batchCount)await readBatch();
   delete archive.chatMessageSegments;
   return archive;
 }
