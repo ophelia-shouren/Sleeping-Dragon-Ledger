@@ -691,6 +691,48 @@ body:not(.full-chat)>aside #siteMenu{max-height:calc(100dvh - 80px);overflow-y:a
   #dialog.story-studio:has(.story-generation)>.story-shell{width:min(100%,1440px)}
   #dialog.story-studio .story-compose{grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))}
   #dialog.story-studio .story-books{grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr))}
+  /* Desktop story studio: keep the archive toolbar above the grid, not beside it. */
+  #dialog.story-studio:has(#storyExport,#storyImport,#storyGenerate,#storyEdit,#storyContinue)>:is(.story-header,.story-shell){
+    width:min(100%,1280px);min-width:0;
+  }
+  #dialog.story-studio:has(#storyExport,#storyImport,#storyGenerate,#storyEdit,#storyContinue)>.story-header{
+    padding-block:12px 18px;margin-bottom:18px;align-items:center;
+  }
+  #dialog.story-studio:has(#storyExport,#storyImport,#storyGenerate,#storyEdit,#storyContinue) .story-heading h2{
+    font-size:clamp(1.8rem,2.65vw,2.5rem);
+  }
+  #dialog.story-studio :is(#storyExport,#teaLibraryMove){
+    grid-template-columns:minmax(0,1fr);gap:16px;align-items:start;
+    width:100%;min-width:0;
+  }
+  #dialog.story-studio #storyExport>.story-shelf-tools{
+    display:grid;grid-template-columns:minmax(120px,.65fr) minmax(0,1.4fr) minmax(130px,.65fr) auto;
+    align-items:end;gap:12px;padding:14px 16px;
+  }
+  #storyExport .story-shelf-tools>*{min-width:0;max-width:100%}
+  #storyExport .story-shelf-tools>.bulk-tools{margin:0;padding:0;border:0;background:none}
+  #storyExport .story-shelf-tools>label{max-width:none}
+  #storyExport .story-shelf-tools :is(input,select){margin-bottom:0;min-width:0}
+  #storyExport .story-shelf-tools>.row{justify-content:flex-end}
+  #dialog.story-studio #storyExport>.story-books{
+    margin:0;min-width:0;grid-template-columns:repeat(auto-fill,minmax(min(100%,250px),1fr));gap:14px;
+  }
+  #storyExport .story-entry{min-height:134px}
+  #storyExport .story-entry>button{width:100%;min-width:0}
+  #storyExport .story-entry>button :is(strong,span,small){overflow-wrap:anywhere;min-width:0}
+  #dialog.story-studio #storyGenerate{
+    grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:18px;align-items:start;
+  }
+  #storyGenerate>.story-panel{min-width:0;padding:20px}
+  #storyGenerate .story-draft textarea[name="guide"]{min-height:clamp(200px,32vh,380px)}
+  #storyGenerate .story-compose-actions{justify-content:flex-end}
+  #storyGenerate .story-compose-actions>:first-child{margin-inline-end:auto}
+  #dialog.story-studio :is(#storyEdit,#storyContinue){grid-template-columns:minmax(0,1fr);gap:12px}
+  #storyEdit textarea[name="body"]{min-height:45vh}
+  #storyContinue textarea[name="guide"]{min-height:24vh}
+  @media(max-width:1200px){
+    #dialog.story-studio #storyExport>.story-shelf-tools{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  }
   body:not(.full-chat)>aside:has(#siteMenu[hidden]) .brand{justify-content:center}
   body:not(.full-chat)>aside:has(#siteMenu[hidden]) .brand>div{display:none}
   body:not(.full-chat)>aside .brand{font-size:1.25rem;gap:9px;letter-spacing:1px}
