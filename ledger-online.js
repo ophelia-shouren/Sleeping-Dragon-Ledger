@@ -1073,7 +1073,7 @@ const ledgerOnline = (() => {
         const parts=m.char_id&&!['red-packet','forwarded-chat'].includes(m.kind)?chatBubbleParts({role:'assistant',content:stripCharacterPrefix(m.body,m.name)},{split:display.split!==false,limit:30}):[m.body];
         return parts.map((part,index)=>{
           const first=index===0;
-          let content=(first?quoteMarkup(readOnlineMeta(m).quote):'')+'<p style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(part)+'</p>';
+          let content=(first?quoteMarkup(readOnlineMeta(m).quote):'')+'<p data-online-copy-text style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(part)+'</p>';
           if(m.kind==='image'||m.kind==='human-image')content=imageInOnlineMessage(m.id);
           if(m.kind==='red-packet')content='<button type="button" class="forwarded-story-card" data-online-packet="'+esc(m.id)+'" style="display:grid;gap:4px;text-align:start;border:1px solid var(--gold);max-width:100%;overflow-wrap:anywhere"><small>红包 · 虚拟货币</small><strong>'+esc(m.body)+'</strong><span>查看红包 ›</span></button>';
           if(m.kind==='forwarded-chat'){const card=readOnlineMeta(m);content='<button type="button" class="forwarded-story-card online-forward-card" data-online-forward="'+esc(m.id)+'" style="width:min(300px,65vw);max-width:100%;text-align:start"><small>聊天记录 · '+Number(card.count||0)+' 条</small><strong>'+esc(card.title||m.body)+'</strong>'+((card.preview||[]).map(item=>'<span style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(item.speaker+'：'+item.body)+'</span>').join(''))+'<small>点开查看 ›</small></button>';}
@@ -1283,6 +1283,25 @@ const ledgerOnline = (() => {
     };
   }
   function readOnlineMeta(message){try{return JSON.parse(message.meta||'{}');}catch{return {};}}
+  function onlineBubbleText(target){
+    const text=target.querySelector('[data-online-copy-text]')?.textContent||'';
+    return text.trim()?text:'';
+  }
+  async function copyOnlineBubbleText(text){
+    // Only write in response to the user's Copy button. The browser/OS owns
+    // clipboard-write permission and can retain a grant; never read clipboard.
+    if(typeof navigator.clipboard?.writeText==='function'){
+      try{await navigator.clipboard.writeText(text);return true;}
+      catch(error){
+        // Do not bypass a browser/OS permission denial.
+        if(error?.name==='NotAllowedError'||error?.name==='SecurityError')throw Error('剪贴板写入未获授权，请检查浏览器或应用设置后重试。');
+        if(error?.name!=='NotSupportedError')throw Error('复制失败，请重试。');
+      }
+    }
+    // Older WebViews without Clipboard API: use the existing user-gesture
+    // text-copy path instead of requesting clipboard read permission.
+    return await copyText(text);
+  }
   let onlineSelection=false;
   const onlineSelected=new Set();
   function paintOnlineQuote(id){
@@ -1576,16 +1595,28 @@ const ledgerOnline = (() => {
     let messagePress=null,pressOrigin=null,suppressMessageClick=false;
     const cancelMessagePress=()=>{clearTimeout(messagePress);messagePress=null;};
     function manageMessage(target){
-      if(!group)return;
       const message=messages.find(item=>String(item.id)===target.dataset.onlineMessage);
       if(!message||['deleted','message-deleted'].includes(message.kind))return;
+      const copyContent=onlineBubbleText(target);
+      const actions=[...(copyContent?[['copy','⧉','复制','复制当前对话框内的文字']]:[]),
+        ...(group?[['quote','❝','引用回复','附在下一条消息里'],['forward','↗','转发','转发到其他在线群聊'],['select','☷','多选消息','导出 TXT 或截图'],...(detail?.owner===me.id?[['delete','×','删除消息','从当前群聊删除']]:[])]:[])];
+      if(!actions.length)return;
       rememberChat(current.id);
-      const actions=[['quote','❝','引用回复','附在下一条消息里'],['forward','↗','转发','转发到其他在线群聊'],['select','☷','多选消息','导出 TXT 或截图'],...(detail?.owner===me.id?[['delete','×','删除消息','从当前群聊删除']]:[])];
       clearTimeout(pollTimer);resumeChat=null;imageObserver?.disconnect();generation++;
       dialog('<section id="ledgerOnline"><h2>消息操作</h2><div class="message-menu">'+actions.map(([key,icon,title,desc])=>'<button type="button" data-online-command="'+key+'"><span class="message-menu-icon" aria-hidden="true">'+icon+'</span><span><strong>'+title+'</strong><small>'+desc+'</small></span></button>').join('')+'</div><div class="row actions"><button type="button" id="onlineCancelMessage">取消</button></div>'+end+'</section>');
       el('onlineCancelMessage').onclick=()=>chatRoom(current);
       el('ledgerOnline').querySelectorAll('[data-online-command]').forEach(button=>button.onclick=async()=>{
         const command=button.dataset.onlineCommand;
+        if(command==='copy'){
+          if(!copyContent)return;
+          button.disabled=true;
+          try{
+            const copied=await copyOnlineBubbleText(copyContent);
+            if(!copied)throw Error('复制失败，请重试。');
+            if(button.isConnected){chatRoom(current);toast('已复制消息。');}
+          }catch(error){if(button.isConnected){status(error.message||'复制失败，请重试。');button.disabled=false;}}
+          return;
+        }
         if(command==='quote'){
           view.quote={id:message.id,speaker:message.name,content:['image','human-image'].includes(message.kind)?'[图片]':message.body.slice(0,300)};
           chatRoom(current);el('onlineCompose').elements.body.focus();return;
@@ -1604,7 +1635,7 @@ const ledgerOnline = (() => {
     }
     feedNode.addEventListener('pointerdown',event=>{
       const target=event.target.closest('[data-online-message]');
-      if(!target||event.button!==0||!group||onlineSelection)return;
+      if(!target||event.button!==0||onlineSelection||(!group&&!onlineBubbleText(target)))return;
       cancelMessagePress();pressOrigin=[event.clientX,event.clientY];
       messagePress=setTimeout(()=>{messagePress=null;suppressMessageClick=true;manageMessage(target);},550);
     });
@@ -1614,7 +1645,7 @@ const ledgerOnline = (() => {
     for(const type of ['pointerup','pointercancel','pointerleave','scroll'])feedNode.addEventListener(type,cancelMessagePress);
     feedNode.addEventListener('contextmenu',event=>{
       const target=event.target.closest('[data-online-message]');
-      if(target&&group){event.preventDefault();cancelMessagePress();if(!suppressMessageClick)manageMessage(target);}
+      if(target&&(group||onlineBubbleText(target))&&!onlineSelection){event.preventDefault();cancelMessagePress();if(!suppressMessageClick)manageMessage(target);}
     });
     feedNode.addEventListener('click',event=>{
       if(suppressMessageClick){suppressMessageClick=false;event.preventDefault();event.stopImmediatePropagation();}
