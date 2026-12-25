@@ -1649,7 +1649,7 @@ function jumpToStoryFromOrb(){
   if(result)storyRead(result);
   else refreshStoryOrb();
 }
-const htmlCardRule='按用户的最新指令生成一个完整、自包含的可互动 HTML 文档。只输出 HTML，可放在一个 html 代码块内。CSS 和 JavaScript 写在文档内，使用原生浏览器能力，素材可用内联 SVG 或 data URI；禁止外部网络资源。按用户指定尺寸设计，窄屏仍可查看。尊重提供的角色设定、关系和用户面具。不要复述指令或附小说正文。';
+const htmlCardRule='按用户的最新指令生成一个完整、自包含的可互动 HTML 文档。只输出 HTML，可放在一个 html 代码块内。CSS 和 JavaScript 写在文档内，使用原生浏览器能力，素材可用内联 SVG 或 data URI；禁止外部网络资源。按用户指定尺寸设计；未指定尺寸时，卡片的宽高应由实际内容自然决定，窄屏仍可查看，不要为内容套用固定宽高比或造成截断。尊重提供的角色设定、关系和用户面具。不要复述指令或附小说正文。';
 function wantsHtmlCard(input){
   return /\bhtml\b/i.test(input)&&(/^\s*[$＄]|^\s*html\s*(?:卡片|互动)/i.test(input)||/(?:生成|制作|创建|写|输出|做|produce|generate|create)/i.test(input));
 }
@@ -1696,7 +1696,68 @@ function htmlCardResponse(response){
     throw error;
   }
 }
+function storyHtmlFrameSizer(){
+  let queued=false,lastHeight=0,viewportWidth=innerWidth,viewportHeight=innerHeight;
+  function measure(){
+    queued=false;
+    const body=document.body,root=document.documentElement;
+    if(!body||!root)return;
+    const bounds=body.getBoundingClientRect(),style=getComputedStyle(body);
+    const top=bounds.top+scrollY,bottomMargin=Math.max(0,parseFloat(style.marginBottom)||0);
+    // Root scrollHeight has a viewport-sized floor even for short documents.
+    // Use the actual body box instead, adding overflow only when it is real.
+    const bodyHeight=Math.max(bounds.height,body.scrollHeight,body.offsetHeight);
+    const overflow=root.scrollHeight>innerHeight+1?root.scrollHeight:0;
+    const height=Math.max(1,Math.ceil(Math.max(top+bodyHeight+bottomMargin,overflow)));
+    if(height!==lastHeight){
+      lastHeight=height;
+      parent.postMessage({type:'ledger-story-html-size',height},'*');
+    }
+  }
+  function schedule(){
+    if(queued)return;
+    queued=true;
+    requestAnimationFrame(measure);
+  }
+  function onLayout(){
+    const widthChanged=innerWidth!==viewportWidth,heightChanged=innerHeight!==viewportHeight;
+    viewportWidth=innerWidth;viewportHeight=innerHeight;
+    // Resizing the outer frame must not cause a feedback loop for vh layouts.
+    if(widthChanged||!heightChanged)schedule();
+  }
+  if(typeof ResizeObserver==='function'){
+    const observer=new ResizeObserver(onLayout);
+    observer.observe(document.body);
+  }
+  if(typeof MutationObserver==='function'){
+    new MutationObserver(schedule).observe(document.body,{subtree:true,childList:true,attributes:true,characterData:true});
+  }
+  addEventListener('resize',()=>{
+    if(innerWidth!==viewportWidth)schedule();
+  });
+  addEventListener('load',schedule,true);
+  addEventListener('transitionend',schedule,true);
+  addEventListener('animationend',schedule,true);
+  if(document.fonts?.ready)document.fonts.ready.then(schedule);
+  schedule();
+}
+let storyHtmlSizingReady=false;
 function storyHtmlPreview(source,title){
+  if(!storyHtmlSizingReady){
+    storyHtmlSizingReady=true;
+    window.addEventListener('message',event=>{
+      const data=event.data;
+      if(event.origin!=='null'||!data||data.type!=='ledger-story-html-size'||
+        typeof data.height!=='number'||!Number.isFinite(data.height)||data.height<1)return;
+      // Only accept messages from a currently displayed, isolated card.
+      for(const frame of document.querySelectorAll('iframe[data-story-html-preview]')){
+        if(frame.contentWindow!==event.source)continue;
+        const height=Math.min(1000000,Math.ceil(data.height))+2;
+        if(frame.style.height!==height+'px')frame.style.height=height+'px';
+        break;
+      }
+    });
+  }
   const doc=new DOMParser().parseFromString(source,'text/html');
   for(const node of doc.querySelectorAll('base, meta[http-equiv]'))node.remove();
   const policy=doc.createElement('meta');
@@ -1708,7 +1769,10 @@ function storyHtmlPreview(source,title){
     viewport.name='viewport';viewport.content='width=device-width, initial-scale=1';
     policy.after(viewport);
   }
-  return '<iframe sandbox="allow-scripts" referrerpolicy="no-referrer" title="'+esc(title)+'" style="display:block;width:100%;height:clamp(520px,75dvh,900px);border:1px solid var(--line);border-radius:12px;background:var(--panel)" srcdoc="'+esc('<!doctype html>'+doc.documentElement.outerHTML)+'"></iframe>';
+  const sizing=doc.createElement('script');
+  sizing.textContent='('+storyHtmlFrameSizer.toString()+')();';
+  doc.body.append(sizing);
+  return '<iframe data-story-html-preview sandbox="allow-scripts" referrerpolicy="no-referrer" title="'+esc(title)+'" style="display:block;width:100%;max-width:100%;height:100dvh;box-sizing:border-box;flex-shrink:0;border:1px solid var(--line);border-radius:12px;background:var(--panel)" srcdoc="'+esc('<!doctype html>'+doc.documentElement.outerHTML)+'"></iframe>';
 }
 function storyUserMask(){return {姓名:state.userName,性格:state.userPersonality,性别:state.userGender,设定:state.user};}
 function validStory(x){
