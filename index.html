@@ -5190,6 +5190,13 @@ function chatModeBar(c){
 const teaBusy=new Map(),teaOrbResults=new Map();
 const teaSession=(id,mode,bonus)=>state.teaSessions.find(x=>x.owner===id&&x.mode===mode&&(x.bonus===true)===bonus);
 const teaTitle=x=>x.bonus?'番外茶叙':'茶叙';
+function teaModelProfile(mode,cast){
+  if(!cast.length)throw Error('没有可用的参与角色。');
+  if(mode==='group')return groupModelProfile();
+  const profile=cast.map(profileFor).find(Boolean);
+  if(!profile)throw Error('请先为参与角色设置可用的模型预设。');
+  return profile;
+}
 function refreshTeaOrb(panel){
   const openId=panel.open?panel.querySelector('[data-tea-room]')?.dataset.teaRoom:null;
   const slots=$('teaOrbJobs');
@@ -5235,7 +5242,7 @@ function openTea(id,mode,bonus=false){
   if(!cast.length)return;
   dialog('<div class="eyebrow">TEA INTERLUDE</div><h2>'+teaTitle({bonus})+'</h2><p class="muted">'+(bonus?'独立剧情 · 不计入角色记忆':'暂歇来信，写一段与你和角色同场的故事。')+'</p><form id="teaSettings" data-bonus="'+bonus+'" data-owner="'+esc(id)+'" data-mode="'+esc(mode)+'"><div class="fields"><label>每次续写目标字数<input name="words" type="number" min="300" value="1200" required></label><label>叙事视角<select name="pov"><option>第一人称</option><option>第三人称</option></select></label></div><label>文风<select name="style">'+[...storyStyles,'自定义'].map(style=>'<option>'+esc(style)+'</option>').join('')+'</select></label><label>自定义文风（选填）<input name="custom" maxlength="500" placeholder="例如：温柔日常，少用比喻"></label>'+
     (bonus?'<label class="world-scope-choice"><input type="checkbox" name="includeUser" checked>我参与剧情</label>':'')+
-    (mode==='group'?'<h3>参与角色</h3><p class="muted">可多选。使用所选角色中第一位可用的模型预设。</p>'+cast.map(c=>'<label class="world-scope-choice"><input name="cast" type="checkbox" value="'+esc(c.id)+'" checked>'+esc(displayName(c))+'</label>').join(''):'')+
+    (mode==='group'?'<h3>参与角色</h3><p class="muted">可多选。茶叙统一使用 API 连接中的全局默认预设。</p>'+cast.map(c=>'<label class="world-scope-choice"><input name="cast" type="checkbox" value="'+esc(c.id)+'" checked>'+esc(displayName(c))+'</label>').join(''):'')+
     '<div class="row"><button class="primary">入席</button><button type="button" data-tea-back="'+esc(id)+'" data-tea-mode="'+esc(mode)+'">返回</button></div></form>');
 }
 function startTea(form){
@@ -5246,7 +5253,7 @@ function startTea(form){
   if(mysteryChatBlocked(cast))throw Error('绑定世界书已关闭，请重新启用后继续。');
   if(!bonus&&teaLock(cast))throw Error('有角色已在茶叙中，请先结束原茶叙。');
   if(!bonus&&(cast.some(id=>threads.has(id)||localRuns.has(id))||state.groups.some(g=>groupJobs.has(g.id)&&g.members.some(id=>cast.includes(id)))))throw Error('有角色正在回信，请稍后入席。');
-  if(!cast.map(contact).filter(Boolean).some(profileFor))throw Error('请先为参与角色设置可用的模型预设。');
+  teaModelProfile(mode,cast.map(contact).filter(Boolean));
   const style=String(data.get('custom')||'').trim()||data.get('style');
   if(style==='自定义')throw Error('请填写自定义文风。');
   const x={id:crypto.randomUUID(),owner,mode,cast,style,...(bonus?{bonus:true,includeUser:data.has('includeUser')}:{}),pov:data.get('pov'),words:Number(data.get('words')),turns:[]};
@@ -5353,8 +5360,8 @@ async function generateTea(id,input,rerollIndex,guide='',draft){
   if(mysteryChatBlocked(x.cast)){toast('绑定世界书已关闭，请重新启用后继续。');return;}
   const group=x.mode==='group'?groupById(x.owner):null;
   const cast=x.cast.filter(role=>x.mode!=='group'||group?.members.includes(role)).map(contact).filter(Boolean);
-  const p=cast.map(profileFor).find(Boolean);
-  if(!p){toast('没有可用的参与角色或模型预设。');return;}
+  let p;
+  try{p=teaModelProfile(x.mode,cast);}catch(error){toast(error.message);return;}
   const reroll=rerollIndex!==undefined;
   const index=reroll?rerollIndex:x.turns.length-(x.turns.at(-1)?.output===''?1:0);
   const turn=x.turns[index];
@@ -5633,7 +5640,7 @@ function openTeaSettings(id){
       '<label>自定义文风<input name="custom" maxlength="500" value="'+esc(selectedStyle==='自定义'?x.style:'')+'"></label>'+
       storyToggle('stream','流式续写',x.stream!==false)+
       (x.bonus?storyToggle('includeUser','我参与剧情',!!x.includeUser)+'<small class="muted">独立剧情</small>':'')+
-      (cast.length?'<h4>参与角色</h4>'+cast.map(c=>'<label class="world-scope-choice"><input type="checkbox" name="cast" value="'+esc(c.id)+'" '+(x.cast.includes(c.id)?'checked':'')+'>'+esc(displayName(c))+'</label>').join(''):''))+
+      (cast.length?'<h4>参与角色</h4><small class="muted">使用 API 连接中的全局默认预设。</small>'+cast.map(c=>'<label class="world-scope-choice"><input type="checkbox" name="cast" value="'+esc(c.id)+'" '+(x.cast.includes(c.id)?'checked':'')+'>'+esc(displayName(c))+'</label>').join(''):''))+
     card('强预设','<label for="teaStrongPreset">本次茶叙的创作规则</label><textarea id="teaStrongPreset" rows="5">'+esc(x.strongPreset||'')+'</textarea>'+
       '<small class="muted">优先于其他创作设置。清空后保存即可移除。</small><div class="row"><button type="button" data-tea-save-preset>保存强预设</button><small role="status" data-tea-preset-status></small></div>')+
     card('阅读设置','<label>字号 <output>'+state.teaFont+' px</output><input type="range" name="font" min="14" max="32" value="'+state.teaFont+'"></label>')+
