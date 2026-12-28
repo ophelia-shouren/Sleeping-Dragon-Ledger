@@ -5200,10 +5200,10 @@ function teaModelProfile(mode,cast){
 function refreshTeaOrb(panel){
   const openId=panel.open?panel.querySelector('[data-tea-room]')?.dataset.teaRoom:null;
   const slots=$('teaOrbJobs');
-  const jobs=state.teaSessions.filter(x=>x.id!==openId&&(teaBusy.has(x.id)||teaOrbResults.has(x.id)));
+  const jobs=state.teaSessions.filter(x=>x.id!==openId&&(teaBusy.has(x.id)||teaOrbResults.has(x.id)||teaUnsaved.has(x.id)));
   slots.innerHTML=jobs.map(x=>{
     const busy=teaBusy.has(x.id);
-    const label=teaTitle(x)+(busy?'续写中':teaOrbResults.get(x.id)?'已生成':'生成中断');
+    const label=teaTitle(x)+(busy?'续写中':teaUnsaved.has(x.id)?'待保存':teaOrbResults.get(x.id)?'已生成':'生成中断');
     return '<button type="button" data-tea-resume="'+esc(x.id)+'"><span class="story-orb-status"><strong>'+label+'</strong>'+
       (busy?'<small data-tea-orb-count="'+esc(x.id)+'">已生成 '+storyCount(teaPartial.get(x.id)||'')+' 字</small>':'')+
       '</span><span aria-hidden="true">→</span></button>';
@@ -5269,6 +5269,8 @@ function teaNarrative(x,interactive=false,rerollIndex,preview=''){
   }).join('');
 }
 const teaPartial=new Map();
+// A completed response that failed to persist must be retried locally, not regenerated.
+const teaUnsaved=new Map();
 const teaRerolls=new Map();
 const teaErrors=new Map();
 function teaErrorText(error,signal,key){
@@ -5294,18 +5296,20 @@ function teaMeta(x){
 function renderTea(id,focusTurn){
   const x=teaById(id);if(!x)return;
   teaOrbResults.delete(id);
-  const controller=teaBusy.get(id),busy=!!controller,pending=x.turns.at(-1)?.output==='',partial=teaPartial.get(id)||'';
-  const rerollIndex=teaRerolls.get(id),failure=teaErrors.get(id);
+  const unsaved=teaUnsaved.get(id);
+  const controller=teaBusy.get(id),busy=!!controller,pending=x.turns.at(-1)?.output==='',partial=unsaved?.output||teaPartial.get(id)||'';
+  const rerollIndex=teaRerolls.get(id)??(unsaved?.previousOutput?unsaved.index:undefined),failure=teaErrors.get(id);
   const preview=busy||partial?'<div id="teaLive" class="tea-passage tea-live" '+(partial?'':'hidden')+'>'+esc(partial)+'</div>':'';
   dialog('<section class="tea-room'+(x.bonus?' bonus-tea':'')+'" style="--tea-font-size:'+state.teaFont+'px" data-tea-room="'+esc(id)+'">'+teaHeader('data-tea-cancel="'+esc(id)+'"',busy?'‹ 暂时离开':'‹ 结束',x,true)+
-    '<div id="teaScroll" class="tea-scroll">'+(teaNarrative(x,!busy,rerollIndex,preview)||'<div class="tea-empty"><span aria-hidden="true">✧</span><h3>茶已沏好</h3><p>写下你说的话、做的事，或从旁观视角展开这一幕。</p></div>')+
+    '<div id="teaScroll" class="tea-scroll">'+(teaNarrative(x,!busy&&!unsaved,rerollIndex,preview)||'<div class="tea-empty"><span aria-hidden="true">✧</span><h3>茶已沏好</h3><p>写下你说的话、做的事，或从旁观视角展开这一幕。</p></div>')+
     (rerollIndex===undefined?preview:'')+'</div>'+
-    '<form id="teaWriteForm" data-id="'+esc(id)+'">'+(teaRerolls.has(id)?'<p class="tea-status" role="status">正在重 roll 第 '+(teaRerolls.get(id)+1)+' 段…</p>':pending?'<p class="tea-status" role="status">'+(busy?'正在续写…':partial?(x.bonus?'续写中断，可重试或保存已收到的内容。':'续写中断，已收到的内容显示在上方，可重试。'):'这一段尚未完成，可以重试。')+'</p>':
+    '<form id="teaWriteForm" data-id="'+esc(id)+'">'+(unsaved?'<p class="tea-status" role="status">正文已收到，但还没有写入本机存档。可直接重试保存，无需重新生成。</p>':teaRerolls.has(id)?'<p class="tea-status" role="status">正在重 roll 第 '+(teaRerolls.get(id)+1)+' 段…</p>':pending?'<p class="tea-status" role="status">'+(busy?'正在续写…':partial?(x.bonus?'续写中断，可重试或保存已收到的内容。':'续写中断，已收到的内容显示在上方，可重试。'):'这一段尚未完成，可以重试。')+'</p>':
     '<textarea name="cue" rows="3" maxlength="10000" aria-label="续写输入" placeholder="'+(x.bonus&&!x.includeUser?'写下剧情指令…':'以自己或旁观者的视角写下下一步…')+'" required>'+esc(x.draft||'')+'</textarea>')+
     (!busy&&failure?'<div class="tea-error-detail" role="alert"><strong>'+esc(failure.action+'：')+'</strong>'+esc(failure.message)+'</div>':'')+
-    '<button class="primary" '+(busy?'disabled':'')+'>'+(busy?(teaRerolls.has(id)?'重 roll 中':'续写中'):pending?'重试续写':'继续茶叙')+'</button>'+
+    '<button class="primary" '+(busy?'disabled':'')+'>'+(busy?(teaRerolls.has(id)?'重 roll 中':'续写中'):unsaved?'重试保存':pending?'重试续写':'继续茶叙')+'</button>'+
     (busy?'<button type="button" class="message-danger" id="teaStopGeneration" '+(controller.signal.aborted?'disabled':'')+'>'+(controller.signal.aborted?'正在停止…':'停止生成')+'</button>':'')+
-    (x.bonus&&!busy&&pending&&partial.trim()?'<button type="button" id="teaSavePartial">保存该段</button>':'')+
+    (x.bonus&&!busy&&!unsaved&&pending&&partial.trim()?'<button type="button" id="teaSavePartial">保存该段</button>':'')+
+    (!busy&&partial.trim()?'<button type="button" id="teaCopyUnsaved">复制已收到的正文</button><button type="button" id="teaExportUnsaved">导出当前茶叙</button><textarea id="teaUnsavedCopyFallback" readonly hidden rows="6" aria-label="未保存正文"></textarea>':'')+
     '</form></section>',true);
   const stop=$('teaStopGeneration');
   if(stop)stop.onclick=()=>{
@@ -5314,6 +5318,15 @@ function renderTea(id,focusTurn){
     controller.abort();
   };
   if($('teaSavePartial'))$('teaSavePartial').onclick=()=>saveTeaPartial(id);
+  if($('teaCopyUnsaved'))$('teaCopyUnsaved').onclick=async()=>{
+    if(await copyText(partial)){toast('已复制收到的正文。');return;}
+    const field=$('teaUnsavedCopyFallback');
+    if(field){field.value=partial;field.hidden=false;field.focus();field.select();}
+  };
+  if($('teaExportUnsaved'))$('teaExportUnsaved').onclick=()=>{
+    const i=unsaved?.index??x.turns.length-1;
+    openTeaExport({...x,turns:x.turns.map((turn,index)=>index===i?{...turn,output:partial}:turn)});
+  };
   $('dialog').querySelector('.tea-share').onclick=()=>openTeaSettings(id);
   $('dialog').orbBack=()=>confirmTeaExit(id);
   const scroll=$('teaScroll');
@@ -5322,15 +5335,31 @@ function renderTea(id,focusTurn){
   if(target&&!target.hidden)target.scrollIntoView({block:'nearest'});
   else if(rerollIndex===undefined)scroll.scrollTop=scroll.scrollHeight;
 }
+function retryTeaSave(id){
+  const tea=teaById(id),record=teaUnsaved.get(id);
+  if(!tea||!record||teaBusy.has(id))return false;
+  const {index,input,previousOutput,output}=record;
+  const turn=tea.turns[index];
+  if(!turn||turn.input!==input||turn.output!==previousOutput){
+    teaErrors.set(id,{action:'保存失败',message:'原段落已发生变化，请先复制或导出未保存的正文。'});
+    renderTea(id);return false;
+  }
+  let saveError='';
+  if(!updateTea({...tea,turns:tea.turns.map((t,i)=>i===index?{...t,output}:t)},message=>{saveError=message;})){
+    teaErrors.set(id,{action:'保存失败',message:saveError||'茶叙正文未能写入本机存档。'});
+    renderTea(id);return false;
+  }
+  teaUnsaved.delete(id);teaPartial.delete(id);teaErrors.delete(id);
+  if(record.interruptedPreview)teaPartial.set(id,record.interruptedPreview);
+  renderTea(id,index);
+  toast('已保存到当前'+teaTitle(tea)+'。');
+  return true;
+}
 function saveTeaPartial(id){
   const tea=teaById(id),output=teaPartial.get(id)?.trim();
   if(!tea?.bonus||teaBusy.has(id)||tea.turns.at(-1)?.output!==''||!output)return;
-  const turns=tea.turns.slice();
-  turns[turns.length-1]={...turns.at(-1),output};
-  if(!updateTea({...tea,turns}))return;
-  teaPartial.delete(id);teaErrors.delete(id);
-  renderTea(id);
-  toast('已保存到当前番外茶叙。');
+  teaUnsaved.set(id,{index:tea.turns.length-1,input:tea.turns.at(-1).input,previousOutput:'',output});
+  retryTeaSave(id);
 }
 function showTeaDelta(id,delta){
   const partial=(teaPartial.get(id)||'')+delta;
@@ -5351,12 +5380,13 @@ function showTeaDelta(id,delta){
 function updateTea(x,onError){
   return commit({...state,teaSessions:state.teaSessions.map(t=>t.id===x.id?x:t)},{onError});
 }
-function writeTea(form){
+async function writeTea(form){
+  if(teaUnsaved.has(form.dataset.id)){retryTeaSave(form.dataset.id);return;}
   return generateTea(form.dataset.id,form.elements.cue?.value.trim());
 }
 async function generateTea(id,input,rerollIndex,guide='',draft){
   const x=teaById(id);
-  if(!x||teaBusy.has(id))return;
+  if(!x||teaBusy.has(id)||teaUnsaved.has(id))return;
   if(mysteryChatBlocked(x.cast)){toast('绑定世界书已关闭，请重新启用后继续。');return;}
   const group=x.mode==='group'?groupById(x.owner):null;
   const cast=x.cast.filter(role=>x.mode!=='group'||group?.members.includes(role)).map(contact).filter(Boolean);
@@ -5413,17 +5443,20 @@ async function generateTea(id,input,rerollIndex,guide='',draft){
     if(latest?.turns!==current.turns)throw Error('茶叙存档已变化，请重新打开。');
     let saveError='';
     saved=updateTea({...latest,turns:latest.turns.map((t,i)=>i===index?{...t,output}:t)},message=>{saveError=message;});
-    if(!saved)throw Error(saveError||'茶叙正文保存失败，请检查本机存储后重试。');
+    if(!saved){
+      teaUnsaved.set(id,{index,input:latest.turns[index].input,previousOutput:latest.turns[index].output,output,interruptedPreview});
+      throw Error(saveError||'茶叙正文保存失败，请检查本机存储后重试。');
+    }
     teaPartial.delete(id);teaErrors.delete(id);
   }catch(error){
     const message=teaErrorText(error,controller.signal,p.key);
-    if(teaById(id))teaErrors.set(id,{action:reroll?'重新生成中断':'中断原因',message});
+    if(teaById(id))teaErrors.set(id,{action:teaUnsaved.has(id)?'保存失败':reroll?'重新生成中断':'中断原因',message});
     if(!controller.signal.aborted||controller.signal.reason?.name==='TimeoutError')toast(message);
   }
   finally{
     clearTimeout(timeout);
     teaBusy.delete(id);
-    if(teaRerolls.delete(id)){
+    if(teaRerolls.delete(id)&&!teaUnsaved.has(id)){
       if(interruptedPreview)teaPartial.set(id,interruptedPreview);
       else teaPartial.delete(id);
     }
@@ -5440,12 +5473,13 @@ function confirmTeaExit(id){
   if(teaBusy.has(id)){teaBack(x.owner,x.mode);return;}
   const draft=$('teaWriteForm')?.elements.cue?.value;
   if(draft!==undefined&&draft!==(x.draft||'')&&!updateTea({...x,draft}))return;
-  dialog('<h2>离开'+teaTitle(x)+'</h2><p>'+(x.bonus?'临时退出会保留进度，聊天仍可继续。':'临时退出会保留当前进度，参与角色相关的聊天仍暂停发送。结束茶叙后才恢复发消息。')+'</p><div class="row"><button type="button" data-tea-resume="'+esc(id)+'">继续茶叙</button><button type="button" data-tea-pause="'+esc(id)+'">临时退出</button><button type="button" class="primary" data-tea-finish="'+esc(id)+'">确认结束并收纳</button></div>');
+  dialog('<h2>离开'+teaTitle(x)+'</h2><p>'+(teaUnsaved.has(id)||teaPartial.get(id)?.trim()?'本段正文尚未保存，临时退出仅保留页面中的内容。刷新、关闭应用可能丢失，请先复制或导出。':x.bonus?'临时退出会保留进度，聊天仍可继续。':'临时退出会保留当前进度，参与角色相关的聊天仍暂停发送。结束茶叙后才恢复发消息。')+'</p><div class="row"><button type="button" data-tea-resume="'+esc(id)+'">继续茶叙</button><button type="button" data-tea-pause="'+esc(id)+'">临时退出</button><button type="button" class="primary" data-tea-finish="'+esc(id)+'">确认结束并收纳</button></div>');
 }
 function finishTea(id){
   const x=teaById(id);if(!x||teaBusy.has(id))return;
+  if((teaUnsaved.has(id)||teaPartial.get(id)?.trim())&&!confirm('当前段落尚未保存。结束并收纳会丢弃未保存的正文，确定继续？建议先复制或导出正文。')){renderTea(id);return;}
   const teaSessions=state.teaSessions.filter(t=>t.id!==id);
-  if(!x.turns.length){if(commit({...state,teaSessions})){teaErrors.delete(id);teaBack(x.owner,x.mode);}return;}
+  if(!x.turns.length){if(commit({...state,teaSessions})){teaUnsaved.delete(id);teaPartial.delete(id);teaErrors.delete(id);teaBack(x.owner,x.mode);}return;}
   const group=x.mode==='group'&&groupById(x.owner),c=x.mode!=='group'&&contact(x.owner);
   if(!group&&!c){toast('原聊天已不存在，茶叙仍保留。');return;}
   if(x.bonus&&(group?groupJobs.has(group.id):messageBusy(c,x.mode))){toast('原聊天正在更新，请稍后结束并收纳。');return;}
@@ -5457,7 +5491,7 @@ function finishTea(id){
     const cfg=localConfig(c),session=x.mode==='ai'?c:cfg[x.mode],messages=[...session.messages,{...message,role:'assistant'}];
     next.contacts=state.contacts.map(role=>role!==c?role:x.mode==='ai'?{...role,messages}:{...role,chatModes:{...cfg,[x.mode]:{...session,messages}}});
   }
-  if(commit(next,{finishedTea:x})){teaPartial.delete(id);teaErrors.delete(id);teaBack(x.owner,x.mode);scheduleSharedMemory();}
+  if(commit(next,{finishedTea:x})){teaUnsaved.delete(id);teaPartial.delete(id);teaErrors.delete(id);teaBack(x.owner,x.mode);scheduleSharedMemory();}
 }
 function teaCard(x,index,selected,id,mode){
   if(!validTeaSession(x))return '';
@@ -5597,7 +5631,7 @@ function openTeaTurnMenu(passage){
   const id=passage.closest('[data-tea-room]')?.dataset.teaRoom;
   const index=Number(passage.dataset.teaTurn), x=teaById(id);
   const tools=$('teaTools');
-  if(!x?.turns[index]?.output||teaBusy.has(id)||tools.open)return;
+  if(!x?.turns[index]?.output||teaBusy.has(id)||teaUnsaved.has(id)||tools.open)return;
   tools.innerHTML='<h2 id="teaToolsTitle">第 '+(index+1)+' 段</h2><div class="row"><button type="button" data-tea-roll>重roll</button><button type="button" data-tea-guide>根据指导重roll</button><button type="button" data-tea-close>取消</button></div>'+
     '<form hidden><label>改写指导<textarea name="guide" rows="3" maxlength="2000" required></textarea></label><button class="primary">开始重roll</button></form>';
   const form=tools.querySelector('form');
@@ -8417,6 +8451,8 @@ const pendingChatDrafts=new Map();
 const archiveJournalKey=key+'-journal';
 const archiveJournalLimit=192*1024;
 const compressedArchivePrefix='ledger-lz1:';
+const packedArchivePrefix='ledger-lzp1:';
+const isCompressedArchive=saved=>typeof saved==='string'&&(saved.startsWith(compressedArchivePrefix)||saved.startsWith(packedArchivePrefix));
 // JSON has no literal NUL; reserve it for a length and backward distance.
 function compressLocalArchive(json){
   const positions=new Int32Array(65536).fill(-1);
@@ -8441,7 +8477,85 @@ function compressLocalArchive(json){
   chunks.push(json.slice(literalStart));
   return chunks.join('');
 }
+// Pack frequent UTF-16 units (including LZ tokens) into 15-bit storage characters.
+// The dictionary and all literal units are reversible, including surrogate pairs.
+function packLocalArchive(text){
+  if(text.length<256)return text;
+  const frequencies=new Uint32Array(65536),codes=[];
+  for(let i=0;i<text.length;i++){
+    const unit=text.charCodeAt(i);
+    if(!frequencies[unit]++)codes.push(unit);
+  }
+  const dictionary=codes.sort((a,b)=>frequencies[b]-frequencies[a]||a-b).slice(0,1152);
+  const index=new Int16Array(65536).fill(-1);
+  dictionary.forEach((unit,i)=>{index[unit]=i;});
+  let bitLength=0;
+  for(const unit of codes){const i=index[unit];bitLength+=frequencies[unit]*(i<0?18:i<128?8:12);}
+  const header=packedArchivePrefix+text.length+','+dictionary.length+':'+String.fromCharCode(...dictionary);
+  if(header.length+Math.ceil(bitLength/15)>=text.length)return text;
+  const chunks=[header],block=[];
+  let buffer=0,bits=0;
+  const emit=unit=>{
+    block.push(unit+32);
+    if(block.length===8192){chunks.push(String.fromCharCode(...block));block.length=0;}
+  };
+  const write=(value,width)=>{
+    buffer=(buffer<<width)|value;bits+=width;
+    while(bits>=15){
+      bits-=15;emit((buffer>>>bits)&32767);buffer&=(1<<bits)-1;
+    }
+  };
+  for(let i=0;i<text.length;i++){
+    const unit=text.charCodeAt(i),entry=index[unit];
+    if(entry<0)write(0x30000|unit,18);
+    else if(entry<128)write(entry,8);
+    else write(0x800|(entry-128),12);
+  }
+  if(bits)emit(buffer<<(15-bits));
+  if(block.length)chunks.push(String.fromCharCode(...block));
+  return chunks.join('');
+}
+function unpackLocalArchive(saved){
+  const header=/^(\d+),(\d+):/.exec(saved.slice(packedArchivePrefix.length,packedArchivePrefix.length+32));
+  if(!header)throw Error('Invalid packed archive');
+  const length=Number(header[1]),size=Number(header[2]),start=packedArchivePrefix.length+header[0].length;
+  let position=start+size;
+  if(!Number.isSafeInteger(length)||length<1||!Number.isInteger(size)||size<1||size>1152||
+     position>=saved.length||length>Math.floor((saved.length-position)*15/8))throw Error('Invalid packed archive');
+  const dictionary=saved.slice(start,position),decoded=new Uint16Array(length);
+  let buffer=0,bits=0;
+  const read=width=>{
+    while(bits<width){
+      if(position>=saved.length)throw Error('Truncated packed archive');
+      const value=saved.charCodeAt(position++)-32;
+      if(value<0||value>32767)throw Error('Invalid packed archive');
+      buffer=(buffer<<15)|value;bits+=15;
+    }
+    bits-=width;
+    const value=(buffer>>>bits)&((1<<width)-1);buffer&=(1<<bits)-1;return value;
+  };
+  for(let i=0;i<length;i++){
+    if(read(1)===0){
+      const entry=read(7);
+      if(entry>=size)throw Error('Invalid packed archive dictionary');
+      decoded[i]=dictionary.charCodeAt(entry);
+    }else if(read(1)===0){
+      const entry=128+read(10);
+      if(entry>=size)throw Error('Invalid packed archive dictionary');
+      decoded[i]=dictionary.charCodeAt(entry);
+    }else decoded[i]=read(16);
+  }
+  if(position!==saved.length||buffer!==0)throw Error('Invalid packed archive padding');
+  const chunks=[];
+  for(let i=0;i<length;i+=16384)chunks.push(String.fromCharCode(...decoded.subarray(i,i+16384)));
+  return chunks.join('');
+}
+function compactLocalArchive(json){
+  const compressed=compressLocalArchive(json);
+  return packLocalArchive(compressed.length<json.length?compressed:json);
+}
 function parseLocalArchive(saved){
+  if(saved.startsWith(packedArchivePrefix))saved=unpackLocalArchive(saved);
   if(!saved.startsWith(compressedArchivePrefix))return JSON.parse(saved);
   const prefixLength=compressedArchivePrefix.length;
   let decodedLength=saved.length-prefixLength;
@@ -8598,7 +8712,7 @@ function loadLocalArchive(readSnapshot,journal){
       delete raw.localRevision;
       let entry=raw.chatImportUndo;
       try{
-        const journal=archiveRevision&&archiveJournal?JSON.parse(archiveJournal):null;
+        const journal=archiveRevision&&archiveJournal?parseLocalArchive(archiveJournal):null;
         if(journal?.revision===archiveRevision){
           const recovered=replayLocalArchive(readSnapshot,raw,archiveJournal);
           state=recovered.data;
@@ -8628,7 +8742,7 @@ try{
   startupArchiveJournal=localStorage.getItem(archiveJournalKey)||'';
 }catch{storageError='暂时无法访问本机存档。';}
 const startupUsesChatDatabase=Boolean(startupArchive?.startsWith(chatArchivePrefix));
-chatArchiveLoading=startupUsesChatDatabase||Boolean(startupArchive?.startsWith(compressedArchivePrefix))||
+chatArchiveLoading=startupUsesChatDatabase||isCompressedArchive(startupArchive)||isCompressedArchive(startupArchiveJournal)||
   (startupArchive?.length||0)+startupArchiveJournal.length>=512*1024;
 if(!chatArchiveLoading){
   loadLocalArchive(startupArchive?()=>parseLocalArchive(startupArchive):null,startupArchiveJournal);
@@ -8818,14 +8932,14 @@ function removeRepeatedRecoveryMemories(archive){
 }
 function replayLocalArchive(readSnapshot,raw,journalText){
   try{
-    applyArchiveChanges(raw,JSON.parse(journalText).changes);
+    applyArchiveChanges(raw,parseLocalArchive(journalText).changes);
     const normalized=removeRepeatedRecoveryMemories(raw);
     return {data:validate(raw),entry:raw.chatImportUndo,normalized};
   }catch{
     const baseline=readSnapshot();
     const normalized=validate(baseline);
     if(Object.hasOwn(baseline,'chatImportUndo'))normalized.chatImportUndo=baseline.chatImportUndo;
-    applyArchiveChanges(normalized,JSON.parse(journalText).changes);
+    applyArchiveChanges(normalized,parseLocalArchive(journalText).changes);
     removeRepeatedRecoveryMemories(normalized);
     return {data:validate(normalized),entry:normalized.chatImportUndo,normalized:true};
   }
@@ -8842,7 +8956,7 @@ async function importArchiveRecovery(file){
   try{
     const expanded=await expandChatArchive(file.archive);
     const raw=parseLocalArchive(expanded);
-    const journal=JSON.parse(file.journal);
+    const journal=parseLocalArchive(file.journal);
     if(!raw.localRevision||journal.revision!==raw.localRevision||!Array.isArray(journal.changes))throw Error('invalid journal');
     recovered=replayLocalArchive(()=>parseLocalArchive(expanded),raw,file.journal);
   }catch{
@@ -8892,11 +9006,18 @@ function writeLocalArchive(archive,checkpoint,finishedTea){
   if(archiveChangedElsewhere||(localStorage.getItem(archiveJournalKey)||'')!==archiveJournal){
     throw Error('本机存档已在另一标签页更新，请刷新后再保存。');
   }
-  let fallbackJournal;
-  const saveJournal=journal=>{
-    localStorage.setItem(archiveJournalKey,journal);
-    archiveJournal=journal;
-    archiveChanges=JSON.parse(journal).changes;
+  let fallbackJournal,fallbackChanges;
+  const saveJournal=(journal,changes)=>{
+    let encoded=isCompressedArchive(archiveJournal)?compactLocalArchive(journal):journal;
+    try{localStorage.setItem(archiveJournalKey,encoded);}
+    catch(error){
+      if(error?.name!=='QuotaExceededError'||encoded!==journal)throw error;
+      encoded=compactLocalArchive(journal);
+      if(encoded.length>=journal.length)throw error;
+      localStorage.setItem(archiveJournalKey,encoded);
+    }
+    archiveJournal=encoded;
+    archiveChanges=changes;
   };
   if(!checkpoint&&archiveRevision&&savedArchive){
     const changes=[];
@@ -8914,30 +9035,46 @@ function writeLocalArchive(archive,checkpoint,finishedTea){
       if(!changes.length)return;
       const combined=[...archiveChanges,...changes];
       const journal=JSON.stringify({revision:archiveRevision,changes:combined});
+      fallbackJournal=journal;fallbackChanges=combined;
       if(journal.length<=archiveJournalLimit&&(finishedTea||archiveChanges.length<256)){
         try{
-          saveJournal(journal);
+          saveJournal(journal,combined);
           return;
         }catch(error){if(error?.name!=='QuotaExceededError')throw error;}
-      }else fallbackJournal=journal;
+      }
     }
   }
   const previousCheckpoint=localStorage.getItem(key);
   const revision=crypto.randomUUID();
   const json=serializeLocalArchive({...archive,localRevision:revision});
+  // A previously compressed snapshot must not expand back to plain JSON on the next save.
+  let encoded=isCompressedArchive(previousCheckpoint)?compactLocalArchive(json):json;
   try{
-    localStorage.setItem(key,json);
+    localStorage.setItem(key,encoded);
   }catch(error){
     if(error?.name!=='QuotaExceededError')throw error;
-    // setItem replaces the prior snapshot atomically. Keep its journal until the replacement succeeds.
+    if(encoded===json)encoded=compactLocalArchive(json);
+    // The previous journal remains valid with the old snapshot until replacement succeeds.
+    // Compact that journal first if it can safely release space; never delete it to make room.
     try{
-      const compressed=compressLocalArchive(json);
-      if(compressed.length>=json.length)throw error;
-      localStorage.setItem(key,compressed);
+      localStorage.setItem(key,encoded);
     }catch(compressionError){
-      if(compressionError?.name!=='QuotaExceededError'||!fallbackJournal)throw compressionError;
-      saveJournal(fallbackJournal);
-      return;
+      if(compressionError?.name!=='QuotaExceededError')throw compressionError;
+      if(archiveJournal){
+        const smaller=compactLocalArchive(JSON.stringify(parseLocalArchive(archiveJournal)));
+        if(smaller.length<archiveJournal.length){
+          try{
+            localStorage.setItem(archiveJournalKey,smaller);
+            archiveJournal=smaller;
+          }catch(journalError){if(journalError?.name!=='QuotaExceededError')throw journalError;}
+        }
+      }
+      try{localStorage.setItem(key,encoded);}
+      catch(finalError){
+        if(finalError?.name!=='QuotaExceededError'||!fallbackJournal)throw finalError;
+        saveJournal(fallbackJournal,fallbackChanges);
+        return;
+      }
     }
   }
   // Older journal entries belong to the previous revision even if the page closes here.
