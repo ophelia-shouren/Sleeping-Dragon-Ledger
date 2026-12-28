@@ -5276,7 +5276,7 @@ const teaErrors=new Map();
 function teaErrorText(error,signal,key){
   const cause=signal?.aborted?signal.reason||error:error;
   if(signal?.aborted&&cause?.name!=='TimeoutError')return '已手动停止生成。';
-  if(cause?.name==='TimeoutError')return '生成连接超时（已等待 240 秒），可重试。';
+  if(cause?.name==='TimeoutError')return '生成连接超时，可重试。';
   let detail=typeof cause?.message==='string'?cause.message:typeof cause==='string'?cause:'未收到具体错误信息。';
   if(cause instanceof SyntaxError)detail='API 返回的内容无法解析：'+detail;
   if(key)detail=detail.replaceAll(key,'[已隐藏]');
@@ -5408,7 +5408,7 @@ async function generateTea(id,input,rerollIndex,guide='',draft){
   const controller=new AbortController();
   teaErrors.delete(id);teaPartial.delete(id);teaBusy.set(id,controller);renderTea(id);
   let saved=false;
-  const timeout=setTimeout(()=>controller.abort(new DOMException('生成连接超时，可重试。','TimeoutError')),240000);
+  // Tea generation has no fixed duration limit; its controller is for manual cancellation.
   try{
     const roles=cast.map(c=>({姓名:displayName(c),人设:c.description,...(c.speechRules?{必须遵守的发言规则:c.speechRules}:{}),性格:c.personality,与用户关系:c.relationship,与其他角色关系:charRelationContext(c)}));
     const context=group?groupTranscript(group.messages.filter(m=>cast.every(c=>(!m.audience||m.audience.includes(c.id))&&(!Array.isArray(m.quote?.audience)||m.quote.audience.includes(c.id)))).slice(-10)).slice(-6000):
@@ -5454,7 +5454,6 @@ async function generateTea(id,input,rerollIndex,guide='',draft){
     if(!controller.signal.aborted||controller.signal.reason?.name==='TimeoutError')toast(message);
   }
   finally{
-    clearTimeout(timeout);
     teaBusy.delete(id);
     if(teaRerolls.delete(id)&&!teaUnsaved.has(id)){
       if(interruptedPreview)teaPartial.set(id,interruptedPreview);
@@ -9923,8 +9922,9 @@ function requestChatReply(profile,body,reportApiError=false,onDelta){
 async function request(p,route,body,onDelta,cancelSignal,{timeout=true,htmlStream=false,reportApiError=false}={}){
   const headers={};if(p.key)headers.Authorization='Bearer '+p.key;
   if(body)headers['Content-Type']='application/json';
-  const timeoutController=timeout&&!cancelSignal?new AbortController():null;
-  const timer=timeoutController?setTimeout(()=>timeoutController.abort(),onDelta?240000:90000):undefined;
+  // Long-running streaming generation must not have a fixed client-side timeout.
+  const timeoutController=timeout&&!cancelSignal&&!onDelta&&!body?.stream?new AbortController():null;
+  const timer=timeoutController?setTimeout(()=>timeoutController.abort(),90000):undefined;
   const signal=cancelSignal||timeoutController?.signal;
   try{
   let response;try{response=await fetch(apiEndpoint(p.url,route),{method:body?'POST':'GET',headers,body:body?JSON.stringify(body):undefined,redirect:'error',signal});}
