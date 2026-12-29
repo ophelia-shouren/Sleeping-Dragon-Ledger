@@ -5628,20 +5628,44 @@ function readTeaCard(id,mode,index){
 }
 function openTeaTurnMenu(passage){
   const id=passage.closest('[data-tea-room]')?.dataset.teaRoom;
-  const index=Number(passage.dataset.teaTurn), x=teaById(id);
+  const index=Number(passage.dataset.teaTurn), x=teaById(id), original=x?.turns[index];
   const tools=$('teaTools');
-  if(!x?.turns[index]?.output||teaBusy.has(id)||teaUnsaved.has(id)||tools.open)return;
-  tools.innerHTML='<h2 id="teaToolsTitle">第 '+(index+1)+' 段</h2><div class="row"><button type="button" data-tea-roll>重roll</button><button type="button" data-tea-guide>根据指导重roll</button><button type="button" data-tea-close>取消</button></div>'+
-    '<form hidden><label>改写指导<textarea name="guide" rows="3" maxlength="2000" required></textarea></label><button class="primary">开始重roll</button></form>';
-  const form=tools.querySelector('form');
+  if(!original?.output||original.htmlCard||teaBusy.has(id)||teaUnsaved.has(id)||tools.open)return;
+  tools.innerHTML='<h2 id="teaToolsTitle">第 '+(index+1)+' 段</h2><div class="row"><button type="button" data-tea-edit>编辑内容</button><button type="button" data-tea-roll>重roll</button><button type="button" data-tea-guide>根据指导重roll</button><button type="button" data-tea-close>取消</button></div>'+
+    '<form data-tea-edit-form hidden><label>编辑正文<textarea name="output" rows="12" required></textarea></label><p data-tea-edit-error role="alert" hidden></p><button class="primary">保存修改</button></form>'+
+    '<form data-tea-guide-form hidden><label>改写指导<textarea name="guide" rows="3" maxlength="2000" required></textarea></label><button class="primary">开始重roll</button></form>';
+  const form=tools.querySelector('[data-tea-guide-form]'),edit=tools.querySelector('[data-tea-edit-form]');
+  const error=edit.querySelector('[data-tea-edit-error]');
+  edit.elements.output.value=original.output;
   const roll=guide=>{
     const draft=$('teaWriteForm')?.elements.cue?.value;
     tools.close();
     generateTea(id,undefined,index,guide,draft).catch(error=>toast(error.message));
   };
+  tools.querySelector('[data-tea-edit]').onclick=()=>{form.hidden=true;edit.hidden=false;edit.elements.output.focus();};
   tools.querySelector('[data-tea-roll]').onclick=()=>roll('');
-  tools.querySelector('[data-tea-guide]').onclick=()=>{form.hidden=false;form.elements.guide.focus();};
+  tools.querySelector('[data-tea-guide]').onclick=()=>{edit.hidden=true;form.hidden=false;form.elements.guide.focus();};
   tools.querySelector('[data-tea-close]').onclick=()=>tools.close();
+  edit.onsubmit=event=>{
+    event.preventDefault();
+    event.stopPropagation();
+    const showError=message=>{error.textContent=message;error.hidden=false;};
+    error.hidden=true;
+    const output=edit.elements.output.value;
+    if(!output.trim()){showError('正文不能为空。');edit.elements.output.focus();return;}
+    const latest=teaById(id),turn=latest?.turns[index];
+    if(!turn||turn.input!==original.input||turn.output!==original.output||turn.htmlCard||teaBusy.has(id)||teaUnsaved.has(id)){
+      showError('原段落已发生变化或正在生成，请取消后重新打开。');return;
+    }
+    const draft=$('teaWriteForm')?.elements.cue?.value??latest.draft??'';
+    let saveError='';
+    if(!updateTea({...latest,draft,turns:latest.turns.map((t,i)=>i===index?{...t,output}:t)},message=>{saveError=message;})){
+      showError(saveError||'正文未保存，请重试。');return;
+    }
+    tools.close();
+    renderTea(id,index);
+    toast('已保存修改，后续续写将使用修改后的正文。');
+  };
   form.onsubmit=event=>{
     event.preventDefault();
     event.stopPropagation();
