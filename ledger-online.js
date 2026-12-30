@@ -1073,7 +1073,7 @@ const ledgerOnline = (() => {
         const parts=m.char_id&&!['red-packet','forwarded-chat'].includes(m.kind)?chatBubbleParts({role:'assistant',content:stripCharacterPrefix(m.body,m.name)},{split:display.split!==false,limit:30}):[m.body];
         return parts.map((part,index)=>{
           const first=index===0;
-          let content=(first?quoteMarkup(readOnlineMeta(m).quote):'')+'<p data-online-copy-text style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(part)+'</p>';
+          let content=(first?quoteMarkup(readOnlineMeta(m).quote):'')+'<p data-online-copy-text style="white-space:pre-wrap;overflow-wrap:anywhere">'+messageMarkdown(part)+'</p>';
           if(m.kind==='image'||m.kind==='human-image')content=imageInOnlineMessage(m.id);
           if(m.kind==='red-packet')content='<button type="button" class="forwarded-story-card" data-online-packet="'+esc(m.id)+'" style="display:grid;gap:4px;text-align:start;border:1px solid var(--gold);max-width:100%;overflow-wrap:anywhere"><small>红包 · 虚拟货币</small><strong>'+esc(m.body)+'</strong><span>查看红包 ›</span></button>';
           if(m.kind==='forwarded-chat'){const card=readOnlineMeta(m);content='<button type="button" class="forwarded-story-card online-forward-card" data-online-forward="'+esc(m.id)+'" style="width:min(300px,65vw);max-width:100%;text-align:start"><small>聊天记录 · '+Number(card.count||0)+' 条</small><strong>'+esc(card.title||m.body)+'</strong>'+((card.preview||[]).map(item=>'<span style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(item.speaker+'：'+item.body)+'</span>').join(''))+'<small>点开查看 ›</small></button>';}
