@@ -8065,18 +8065,45 @@ function screenshotMarkdownLines(ctx,text,width,size,font){
   const lines=[];let line={runs:[],width:0};
   const finish=()=>{lines.push(line);line={runs:[],width:0};};
   for(const {text:part,flags} of messageMarkdownRuns(text)){
-    ctx.font=screenshotMarkdownFont(flags,size,font);
-    for(const char of part){
-      if(char==='\n'){finish();continue;}
-      let last=line.runs.at(-1);
-      let previous=last?.flags===flags?last.text:'';
-      let advance=ctx.measureText(previous+char).width-(previous?ctx.measureText(previous).width:0);
-      if(line.runs.length&&line.width+advance>width){
-        finish();last=undefined;advance=ctx.measureText(char).width;
+    const nextFont=screenshotMarkdownFont(flags,size,font);
+    if(ctx.font!==nextFont)ctx.font=nextFont;
+    const paragraphs=part.split('\n');
+    for(let p=0;p<paragraphs.length;p++){
+      if(p)finish();
+      const chars=Array.from(paragraphs[p]);
+      let at=0;
+      while(at<chars.length){
+        const last=line.runs.at(-1);
+        const joined=last?.flags===flags;
+        const prefix=joined?last.text:'',previousWidth=joined?last.width:0;
+        const available=width-line.width+previousWidth;
+        const measure=n=>ctx.measureText(prefix+chars.slice(at,at+n).join('')).width;
+        // Find a fitting run with exponential then binary search, instead of measuring
+        // the growing line twice for every character. Keep exact styled-run widths.
+        const remaining=chars.length-at;
+        let count=1,measured=measure(1);
+        if(measured>available&&line.runs.length){finish();continue;}
+        if(measured<=available){
+          let upper=Math.min(remaining,2);
+          while(upper>count){
+            const candidate=measure(upper);
+            if(candidate>available)break;
+            count=upper;measured=candidate;upper=Math.min(remaining,upper*2);
+          }
+          let low=count+1,high=upper-1;
+          while(low<=high){
+            const mid=Math.floor((low+high)/2),candidate=measure(mid);
+            if(candidate<=available){count=mid;measured=candidate;low=mid+1;}
+            else high=mid-1;
+          }
+        }
+        const fragment=chars.slice(at,at+count).join('');
+        if(joined){last.text+=fragment;last.width=measured;}
+        else line.runs.push({text:fragment,flags,width:measured});
+        line.width+=measured-previousWidth;
+        at+=count;
+        if(at<chars.length)finish();
       }
-      if(last&&last.flags===flags){last.text+=char;last.width+=advance;}
-      else line.runs.push({text:char,flags,width:advance});
-      line.width+=advance;
     }
   }
   finish();return lines;
@@ -8166,12 +8193,16 @@ async function screenshotSelectedMessages(button,onlineScope=null){
     const pictures=new Map();
     // Keep image decoding batches small on mobile.
     const assets=[...sources];
+    if(assets.length)button.textContent='读取头像及图片…';
     for(let i=0;i<assets.length;i+=8){
       await Promise.all(assets.slice(i,i+8).map(async src=>pictures.set(src,await screenshotImage(src))));
     }
     const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
     if(!ctx)throw Error('当前设备无法生成聊天截图。');
+    button.textContent='加载字体…';
     await document.fonts?.ready;
+    button.textContent='排版文字…';
+    await new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)));
     const inset=24, maxBubbleWidth=mist?width-inset*2:Math.min(440,width-2*inset-avatarSize-gap);
     const textWidth=maxBubbleWidth-24;
     const wrapped=(text,size,max=textWidth,weight='')=>{
@@ -8219,6 +8250,8 @@ async function screenshotSelectedMessages(button,onlineScope=null){
     const scale=outputWidth/width;
     const pixelHeight=Math.ceil(height*scale);
     if(pixelHeight>16000||outputWidth*pixelHeight>16000000)throw Error('选中的聊天记录过长，请分批截图。');
+    button.textContent='绘制长图…';
+    await new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)));
     canvas.width=outputWidth;
     canvas.height=pixelHeight;
     ctx.scale(scale,scale);
@@ -8306,6 +8339,7 @@ async function screenshotSelectedMessages(button,onlineScope=null){
       if(entry.footerHeight){write([entry.time],entry.mine?x+bubbleWidth:x,y+4,15,20,speakerInk,align);y+=entry.footerHeight;}
       y+=22;
     }
+    button.textContent='保存PNG…';
     const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
     if(!blob)throw Error('截图生成失败，请减少选中的消息后重试。');
     const url=URL.createObjectURL(blob),link=document.createElement('a');
