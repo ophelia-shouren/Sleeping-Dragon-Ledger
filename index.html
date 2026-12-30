@@ -79,7 +79,7 @@ function applyLedgerTextScale(value){
 let ledgerTextScale=100;
 try{ledgerTextScale=applyLedgerTextScale(localStorage.getItem(ledgerTextScaleKey));}catch{}
 </script>
-<script defer id="ledgerOnlineScript" src="./ledger-online.js?v=online-message-copy-20261225"></script>
+<script defer id="ledgerOnlineScript" src="./ledger-online.js?v=markdown-display-20261230"></script>
 <script defer src="./native-selection-guard.js?v=20261118"></script>
 <link rel="stylesheet" href="./ledger-suggestions.css?v=select-20261120" media="print" onload="this.media='all'">
 <script defer src="./ledger-suggestions.js?v=select-20261120"></script>
@@ -2135,7 +2135,7 @@ function storyRead(x){
   if(storyOrbResult===x.id)storyOrbResult='';
   const parent=state.stories.find(y=>y.id===x.parent);
   storyDialog(x.title,(parent?'<div class="row">'+storyButton('read','阅读前文',parent.id)+'</div>':'')+
-    '<div class="story-reader-bar"><strong>全文 '+storyCount(x.body)+' 字</strong><label>字号 <input id="storyFont" type="range" min="14" max="32" value="'+state.storyFont+'"> <output id="storyFontValue">'+state.storyFont+' px</output></label></div><article class="story-paper story-reader" id="storyReader" style="font-size:'+state.storyFont+'px">'+esc(x.body)+'</article>'+
+    '<div class="story-reader-bar"><strong>全文 '+storyCount(x.body)+' 字</strong><label>字号 <input id="storyFont" type="range" min="14" max="32" value="'+state.storyFont+'"> <output id="storyFontValue">'+state.storyFont+' px</output></label></div><article class="story-paper story-reader" id="storyReader" style="font-size:'+state.storyFont+'px">'+messageMarkdown(x.body)+'</article>'+
     '<form id="storyCategory" data-id="'+esc(x.id)+'" class="story-category-row">'+storyCategoryInput('文章分类','category','storyCategoryOptions',storyCategoryKey(x.category))+'<button>保存分类</button></form>'+
     '<div class="row story-panel story-reader-actions">'+storyButton('continue','一键续写',x.id)+storyButton('custom','一键续写（自定义版）',x.id)+storyButton('forward','转发给角色或群聊',x.id)+storyButton('shareOnlineArchive','分享到在线群聊',x.id)+storyButton('edit','编辑文章',x.id)+storyButton('copy','复制全文',x.id)+'<button type="button" class="archive-danger" data-story-action="delete" data-story-id="'+esc(x.id)+'">删除文章</button></div><footer class="story-reader-exit">'+storyButton('folder','退出阅读 · 返回分类',storyCategoryKey(x.category))+'</footer>','reader',()=>storyLibrary(storyCategoryKey(x.category)));
   bindStoryScrubber();
@@ -3261,7 +3261,7 @@ function groupBubble(m,g,index,selected){
     return '<div class="message-row '+role+'">'+layout.before+'<article class="bubble '+role+
       (selected?.indices.has(index)?' message-picked':'')+'" tabindex="0" role="'+(selected?'checkbox':'button')+'" '+
       (selected?'aria-checked="'+selected.indices.has(index)+'" ':'')+'data-message-index="'+index+'">'+
-      layout.name+(i===0?quoteMarkup(m.quote):'')+(m.readerExcerpt?readerExcerptCard(m.readerExcerpt):m.storyForward?forwardedStoryCard(m):'<p>'+esc(part)+'</p>')+
+      layout.name+(i===0?quoteMarkup(m.quote):'')+(m.readerExcerpt?readerExcerptCard(m.readerExcerpt):m.storyForward?forwardedStoryCard(m):'<p>'+messageMarkdown(part)+'</p>')+
       (last?imageInMessage(m):'')+layout.time+'</article></div>';
   }).join('');
 }
@@ -3755,7 +3755,7 @@ function privateChatHistory(c,mode,session,prefs,selected,typing){
         return '<div class="message-row '+x.role+'">'+layout.before+'<article class="bubble '+x.role+
           (selected?.indices.has(i)?' message-picked':'')+'" tabindex="0" role="'+(selected?'checkbox':'button')+'" '+
           (selected?'aria-checked="'+selected.indices.has(i)+'" ':'')+'data-message-index="'+i+'">'+
-          layout.name+(j===0?quoteMarkup(x.quote):'')+(x.readerExcerpt?readerExcerptCard(x.readerExcerpt):x.storyForward?forwardedStoryCard(x):card?renderChatCard(card):'<p>'+esc(part)+(last&&x.role==='assistant'&&mode==='ai'&&translationAvailable(c)&&!selected?kindroidTranslationStar(c,x,i):'')+'</p>')+
+          layout.name+(j===0?quoteMarkup(x.quote):'')+(x.readerExcerpt?readerExcerptCard(x.readerExcerpt):x.storyForward?forwardedStoryCard(x):card?renderChatCard(card):'<p>'+messageMarkdown(part)+(last&&x.role==='assistant'&&mode==='ai'&&translationAvailable(c)&&!selected?kindroidTranslationStar(c,x,i):'')+'</p>')+
           (last?image+cardVoiceMarkup(x):'')+(last&&x.role==='assistant'&&mode==='ai'&&translationAvailable(c)&&!selected?kindroidTranslationMarkup(c,x,i):'')+layout.time+'</article></div>';
       }).join('');
     }).join(''):'<div class="empty">✧　还没有来信。写下你的第一封信吧。</div>')+(history.current?'<div class="chat-history-page"><button type="button" data-action="newerChatPage">查看较新的消息</button><button type="button" data-action="latestChatPage">回到最新</button></div>':typing?typingBubble(c,prefs.showName,mode==='ai'?chatStreamPreviews.get(c.id):undefined):'');
@@ -4101,7 +4101,7 @@ function beginChatPreview(id,allowActions){
       const position=target.startsWith(preview.shown)?preview.shown.length:0;
       const point=target.codePointAt(position);
       preview.shown=target.slice(0,position+(point>0xffff?2:1));
-      node.textContent=preview.shown;
+      node.innerHTML=messageMarkdown(preview.shown);
       node.hidden=!preview.shown;
       $('chatStreamDots').hidden=!!preview.shown;
       if(follow)panel.scrollTop=panel.scrollHeight;
@@ -4287,7 +4287,7 @@ function typingBubble(c,showName=chatDisplay(c).showName,preview){
     return '<div class="message-row assistant">'+passiveAvatar(c)+'<article class="bubble assistant">'+
       (showName?'<small>'+esc(displayName(c))+'</small>':'')+
       '<div id="chatStreamDots" class="typing-dots" '+(visible?'hidden ':'')+'role="status" aria-label="角色正在输入"><span>.</span><span>.</span><span>.</span></div>'+
-      '<p id="chatStreamText" class="stream-reply" '+(visible?'':'hidden')+'>'+esc(visible)+'</p></article></div>';
+      '<p id="chatStreamText" class="stream-reply" '+(visible?'':'hidden')+'>'+messageMarkdown(visible)+'</p></article></div>';
   }
   return '<div class="message-row assistant">'+passiveAvatar(c)+'<article class="bubble assistant typing-bubble">'+(showName?'<small>'+esc(displayName(c))+'</small>':'')+'<div class="typing-dots" role="status" aria-label="角色正在输入"><span aria-hidden="true">.</span><span aria-hidden="true">.</span><span aria-hidden="true">.</span></div></article></div>';
 }
@@ -5272,7 +5272,7 @@ function teaNarrative(x,interactive=false,rerollIndex,preview=''){
     const actions=interactive&&turn.output&&!turn.htmlCard?
       ' data-tea-turn="'+index+'" tabindex="0" aria-haspopup="dialog" title="长按打开段落菜单"':'';
     return '<div class="tea-cue">'+esc(turn.input)+'</div>'+
-      (index===rerollIndex?preview:turn.output?'<div class="tea-passage"'+actions+'>'+(turn.htmlCard?storyHtmlPreview(turn.output,'番外 HTML 卡片'):esc(turn.output))+'</div>':'');
+      (index===rerollIndex?preview:turn.output?'<div class="tea-passage"'+actions+'>'+(turn.htmlCard?storyHtmlPreview(turn.output,'番外 HTML 卡片'):messageMarkdown(turn.output))+'</div>':'');
   }).join('');
 }
 const teaPartial=new Map();
@@ -5338,7 +5338,7 @@ function renderTea(id,focusTurn){
   const unsaved=teaUnsaved.get(id);
   const controller=teaBusy.get(id),busy=!!controller,pending=x.turns.at(-1)?.output==='',partial=unsaved?.output||teaPartial.get(id)||'';
   const rerollIndex=teaRerolls.get(id)??(unsaved?.previousOutput?unsaved.index:undefined),failure=teaErrors.get(id);
-  const preview=busy||partial?'<div id="teaLive" class="tea-passage tea-live" '+(partial?'':'hidden')+'>'+esc(partial)+'</div>':'';
+  const preview=busy||partial?'<div id="teaLive" class="tea-passage tea-live" '+(partial?'':'hidden')+'>'+messageMarkdown(partial)+'</div>':'';
   dialog('<section class="tea-room'+(x.bonus?' bonus-tea':'')+'" style="--tea-font-size:'+state.teaFont+'px" data-tea-room="'+esc(id)+'">'+teaHeader('data-tea-cancel="'+esc(id)+'"',busy?'‹ 暂时离开':'‹ 结束',x,true)+
     teaScrollFrame((teaNarrative(x,!busy&&!unsaved,rerollIndex,preview)||'<div class="tea-empty"><span aria-hidden="true">✧</span><h3>茶已沏好</h3><p>写下你说的话、做的事，或从旁观视角展开这一幕。</p></div>')+
     (rerollIndex===undefined?preview:''),true)+
@@ -5412,7 +5412,7 @@ function showTeaDelta(id,delta){
   if(!live||!scroll)return;
   const follow=scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<48;
   const first=live.hidden;
-  live.hidden=false;live.textContent=partial;
+  live.hidden=false;live.innerHTML=messageMarkdown(partial);
   if(teaRerolls.has(id)){
     if(first)live.scrollIntoView({block:'start'});
   }else if(follow)scroll.scrollTop=scroll.scrollHeight;
@@ -7743,6 +7743,59 @@ function saveChatDisplay(form){
     renderMessageTools();showChatSettingsSaved();
   }
 }
+
+// Display-only Markdown: never interpret HTML or change stored messages.
+function messageMarkdownRuns(value){
+  const runs=[];
+  const push=(text,flags=0)=>{
+    if(!text)return;
+    const last=runs.at(-1);
+    if(last&&last.flags===flags)last.text+=text;
+    else runs.push({text,flags});
+  };
+  function inline(text,flags=0,depth=0){
+    if(depth>=6){push(text,flags);return;}
+    const tokens=/\\([\\*_~\x60])|\x60([^\x60\n]+)\x60|\*\*\*([^\n]+?)\*\*\*|(?<![A-Za-z0-9_])___([^\n]+?)___(?![A-Za-z0-9_])|\*\*([^\n]+?)\*\*|(?<![A-Za-z0-9_])__([^\n]+?)__(?![A-Za-z0-9_])|~~([^\n]+?)~~|(?<!\*)\*(?![\s*])([^\n]*?[^\s*])\*(?!\*)|(?<![A-Za-z0-9_])_(?![\s_])([^\n]*?[^\s_])_(?![A-Za-z0-9_])/g;
+    let at=0;
+    for(const match of text.matchAll(tokens)){
+      push(text.slice(at,match.index),flags);
+      if(match[1]!==undefined)push(match[1],flags);
+      else if(match[2]!==undefined)push(match[2],flags|8);
+      else{
+        const bit=match[3]!==undefined||match[4]!==undefined?3:match[5]!==undefined||match[6]!==undefined?1:match[7]!==undefined?4:2;
+        const inner=match.slice(3).find(x=>x!==undefined);
+        if(inner.trim())inline(inner.trim(),flags|bit,depth+1);
+        else push(match[0],flags);
+      }
+      at=match.index+match[0].length;
+    }
+    push(text.slice(at),flags);
+  }
+  String(value??'').split(/\r?\n/).forEach((line,i)=>{
+    if(i)push('\n');
+    const heading=line.match(/^[ \t]{0,3}#{1,6}[ \t]+(.+)$/);
+    if(heading){inline(heading[1].replace(/[ \t]+#+[ \t]*$/,''),1);return;}
+    const list=line.match(/^([ \t]*)[-+*][ \t]+(.+)$/);
+    if(list){push(list[1]+'• ');inline(list[2]);return;}
+    inline(line);
+  });
+  return runs;
+}
+function messageMarkdown(value){
+  return messageMarkdownRuns(value).map(({text,flags})=>{
+    let html=esc(text);
+    if(flags&8)html='<code>'+html+'</code>';
+    if(flags&4)html='<s>'+html+'</s>';
+    if(flags&2)html='<em>'+html+'</em>';
+    if(flags&1)html='<strong>'+html+'</strong>';
+    return html;
+  }).join('');
+}
+function messageMarkdownFormatted(value){
+  const runs=messageMarkdownRuns(value);
+  return runs.some(run=>run.flags)||runs.map(run=>run.text).join('')!==value;
+}
+
 const chatSentenceSegmenter=typeof Intl.Segmenter==='function'?new Intl.Segmenter('zh',{granularity:'sentence'}):null;
 function chatBubbleParts(message,prefs){
   const content=message.content;
@@ -7752,6 +7805,8 @@ function chatBubbleParts(message,prefs){
   const titleDot=/\b(?:Mr|Mrs|Ms|Miss|Mx|Dr|Prof|Rev|Sr|Jr|St)\.(?=[ \t]*\p{L})/giu;
   const placeholder='\uE000';
   const parts=lines.flatMap(line=>{
+    // Keep a formatted span together when splitting sentences into bubbles.
+    if(messageMarkdownFormatted(line))return [line];
     const protectedLine=line.replace(titleDot,title=>title.slice(0,-1)+placeholder);
     const segments=chatSentenceSegmenter?Array.from(chatSentenceSegmenter.segment(protectedLine),x=>x.segment.trim()):
       (protectedLine.match(/[^。！？!?]+[。！？!?]*|[。！？!?]+/g)||[protectedLine]);
@@ -8003,6 +8058,41 @@ function screenshotLines(ctx,text,width){
   }
   return lines;
 }
+function screenshotMarkdownFont(flags,size,font){
+  return (flags&2?'italic ':'')+(flags&1?'700 ':'')+size+'px '+(flags&8?'monospace':font);
+}
+function screenshotMarkdownLines(ctx,text,width,size,font){
+  const lines=[];let line={runs:[],width:0};
+  const finish=()=>{lines.push(line);line={runs:[],width:0};};
+  for(const {text:part,flags} of messageMarkdownRuns(text)){
+    ctx.font=screenshotMarkdownFont(flags,size,font);
+    for(const char of part){
+      if(char==='\n'){finish();continue;}
+      let last=line.runs.at(-1);
+      let previous=last?.flags===flags?last.text:'';
+      let advance=ctx.measureText(previous+char).width-(previous?ctx.measureText(previous).width:0);
+      if(line.runs.length&&line.width+advance>width){
+        finish();last=undefined;advance=ctx.measureText(char).width;
+      }
+      if(last&&last.flags===flags){last.text+=char;last.width+=advance;}
+      else line.runs.push({text:char,flags,width:advance});
+      line.width+=advance;
+    }
+  }
+  finish();return lines;
+}
+function screenshotWriteMarkdown(ctx,lines,x,y,size,step,color,font){
+  ctx.fillStyle=color;ctx.textAlign='left';ctx.textBaseline='top';
+  lines.forEach((line,index)=>{
+    let left=x,top=y+index*step;
+    for(const run of line.runs){
+      ctx.font=screenshotMarkdownFont(run.flags,size,font);
+      ctx.fillText(run.text,left,top);
+      if(run.flags&4)ctx.fillRect(left,top+size*.55,run.width,Math.max(1,size*.055));
+      left+=run.width;
+    }
+  });
+}
 function screenshotImage(src){
   return new Promise(resolve=>{
     const image=new Image();
@@ -8098,7 +8188,7 @@ async function screenshotSelectedMessages(button,onlineScope=null){
       entry.quotes=entry.quote?wrapped('引用 · '+entry.quote,17):[];
       const picture=pictures.get(entry.image);
       const text=[entry.text,entry.image&&!picture?'[图片未能载入]':''].filter(Boolean).join('\n');
-      entry.lines=text?wrapped(text,messageSize):[];
+      entry.lines=text?screenshotMarkdownLines(ctx,text,textWidth,messageSize,font):[];
       if(entry.card){
         const title=wrapped(entry.card.title,23,textWidth,'700 ');
         const body=entry.card.body?wrapped(entry.card.body,messageSize):[];
@@ -8114,7 +8204,7 @@ async function screenshotSelectedMessages(button,onlineScope=null){
       entry.bubbleWidth=maxBubbleWidth;
       if(!entry.system&&!entry.cardLayout){
         ctx.font=messageSize+'px '+font;
-        const lineWidth=entry.lines.reduce((max,line)=>Math.max(max,ctx.measureText(line).width),0);
+        const lineWidth=entry.lines.reduce((max,line)=>Math.max(max,line.width),0);
         ctx.font='17px '+font;
         const quoteWidth=entry.quotes.reduce((max,line)=>Math.max(max,ctx.measureText(line).width),0);
         const contentWidth=Math.max(lineWidth,quoteWidth,entry.imageWidth);
@@ -8209,7 +8299,7 @@ async function screenshotSelectedMessages(button,onlineScope=null){
           inside+=row.height;
         }
       }
-      write(entry.lines,x+12,inside,messageSize,messageStep,ink);
+      screenshotWriteMarkdown(ctx,entry.lines,x+12,inside,messageSize,messageStep,ink,font);
       inside+=entry.lines.length*messageStep;
       if(entry.imageWidth)ctx.drawImage(pictures.get(entry.image),x+12,inside+4,entry.imageWidth,entry.imageHeight);
       y+=entry.bubbleHeight;
