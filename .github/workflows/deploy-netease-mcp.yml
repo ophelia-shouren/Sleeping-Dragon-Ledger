@@ -1,11 +1,7 @@
 name: Deploy NetEase MCP Worker
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - 'backend/netease-mcp/**'
-      - '.github/workflows/deploy-netease-mcp.yml'
+  # Native Cloudflare Workers Builds handles pushes; this workflow is a manual fallback.
 permissions:
   contents: read
 concurrency:
