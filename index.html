@@ -9721,7 +9721,7 @@ function downloadArchiveRecovery(){
 }
 
 
-const ntBetaEndpoint='https://sleeping-dragon-ledger.yearnwingwings.workers.dev/ledger-api/netease-mcp';
+const ntBetaEndpoint='https://sleeping-dragon-netease-mcp.yearnwingwings.workers.dev/ledger-api/netease-mcp';
 let ntBetaTimer=0,ntBetaSync=false,ntBetaPollBusy=false,ntBetaRoomState=null;
 function ntBetaConnected(){return mcpBetaActive()&&mcpBeta?.provider==='netease'&&!mcpBeta.expired;}
 function ntBetaStopSync(){clearTimeout(ntBetaTimer);ntBetaTimer=0;ntBetaSync=false;ntBetaRoomState=null;}
