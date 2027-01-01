@@ -272,21 +272,39 @@ async function ntQr(req,token){
   throw fail('未知扫码操作。');
 }
 
-async function ntLedgerIdentity(req){
-  // The feature code is a UI gate, not authentication. Require an existing Ledger profile and each caller's own NetEase account credential.
+async function ntLedgerIdentity(req,env){
+  // Authenticate every call against the existing production Ledger Worker.
   const token=req.headers.get('Authorization')||'';
-  if(!/^Bearer [a-f0-9]{64}$/.test(token))throw fail('请先登录眠龙在线聊天。',401);
-  // Verify the existing account against the production Ledger backend, without changing it or sharing a database.
-  let identity;
+  if(!/^Bearer [a-f0-9]{64}$/.test(token))throw fail('缺少有效的眠龙在线登录凭证，请先登录。',401);
+  if(typeof env?.LEDGER_AUTH?.fetch!=='function')throw fail('网易云服务的眠龙内部账号连接尚未部署，请稍后重试。',503);
+  let response;
   try{
-    const response=await fetch('https://sleeping-dragon-ledger.yearnwingwings.workers.dev/ledger-api/me',{headers:{Authorization:token,Origin:'https://ophelia-shouren.github.io'},redirect:'error',signal:AbortSignal.timeout(8000)});
-    if(response.ok)identity=await response.json();
-  }catch{throw fail('眠龙在线账号验证服务暂不可用。',503);}
-  if(!identity?.me?.id)throw fail('请先登录眠龙在线聊天并完成账号资料设置。',401);
+    response=await env.LEDGER_AUTH.fetch(new Request('https://sleeping-dragon-ledger.yearnwingwings.workers.dev/ledger-api/me',{method:'GET',headers:{Authorization:token,Origin:'https://ophelia-shouren.github.io'},redirect:'error',signal:AbortSignal.timeout(10000)}));
+  }catch{throw fail('眠龙在线账号内部验证连接失败或超时，请重试。',503);}
+  if(response.status===401)throw fail('眠龙在线账号登录已失效，请通过上方入口重新登录。',401);
+  if(response.status===403)throw fail('眠龙在线账号验证被拒绝（HTTP 403），请重新验证账号。',403);
+  if(!response.ok)throw fail('眠龙在线账号内部验证返回 HTTP '+response.status+'，请稍后重试。',502);
+  const identity=await response.json().catch(()=>null);
+  if(!identity?.me?.id)throw fail('眠龙在线账号验证的返回格式异常，未启动网易云扫码。',502);
   return token;
 }
+async function ntServiceHealth(env,probe){
+  const binding=typeof env?.LEDGER_AUTH?.fetch==='function';
+  const result={service:'sleeping-dragon-netease-mcp',revision:'netease-mcp-beta-3-internal-auth',status:'ready',ledger_auth_binding:binding?'configured':'missing'};
+  if(probe){
+    if(!binding)result.ledger_auth_service='missing';
+    else {
+      try{
+        const response=await env.LEDGER_AUTH.fetch(new Request('https://sleeping-dragon-ledger.yearnwingwings.workers.dev/health',{method:'GET',redirect:'error',signal:AbortSignal.timeout(5000)}));
+        const data=response.ok?await response.json().catch(()=>null):null;
+        result.ledger_auth_service=data?.service==='sleeping-dragon-ledger'&&data?.status==='ready'?'ready':'unexpected_response';
+      }catch{result.ledger_auth_service='unreachable';}
+    }
+  }
+  return json(result);
+}
 async function ntMcp(req,env){
-  await ntLedgerIdentity(req);
+  await ntLedgerIdentity(req,env);
   if(req.method!=='POST'||!req.headers.get('content-type')?.startsWith('application/json'))throw fail('只接受 MCP JSON 请求。',405);
   const c=ntCredential(req),raw=await req.text();
   if(raw.length>16000)throw fail('MCP 请求过大。',413);
@@ -315,13 +333,13 @@ async function ntMcp(req,env){
 
 export default {async fetch(request,env){
   const url=new URL(request.url),origin=request.headers.get('Origin');
-  if(request.method==='GET'&&url.pathname==='/health')return json({service:'sleeping-dragon-netease-mcp',revision:'netease-mcp-beta-2-qr',status:'ready'});
+  if(request.method==='GET'&&url.pathname==='/health')return ntServiceHealth(env,url.searchParams.get('check')==='auth');
   if(!['/ledger-api/netease-mcp','/ledger-api/netease-mcp/qr'].includes(url.pathname))return json({error:'Not found'},404);
   if(!allowedOrigins.has(origin))return json({error:'请从眠龙打开网易云内测。'},403);
   const headers={'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Authorization, Content-Type, MCP-Protocol-Version, X-Ledger-Netease-Credential','Vary':'Origin','Cache-Control':'no-store'};
   if(request.method==='OPTIONS')return new Response(null,{status:204,headers});
   let result;
-  try{result=url.pathname.endsWith('/qr')?await ntQr(request,await ntLedgerIdentity(request)):await ntMcp(request,env);}catch(error){result=json({error:error.status?error.message:'网易云 MCP 请求暂时无法完成。'},error.status||500);}
+  try{result=url.pathname.endsWith('/qr')?await ntQr(request,await ntLedgerIdentity(request,env)):await ntMcp(request,env);}catch(error){result=json({error:error.status?error.message:'网易云 MCP 请求暂时无法完成。'},error.status||500);}
   for(const [key,value] of Object.entries(headers))result.headers.set(key,value);
   return result;
 }};

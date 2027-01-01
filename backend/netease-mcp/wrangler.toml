@@ -2,3 +2,8 @@ name = "sleeping-dragon-netease-mcp"
 main = "worker.js"
 compatibility_date = "2026-12-30"
 workers_dev = true
+
+# Internal, authenticated account check; the existing production Worker is not redeployed.
+[[services]]
+binding = "LEDGER_AUTH"
+service = "sleeping-dragon-ledger"
