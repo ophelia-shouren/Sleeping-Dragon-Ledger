@@ -9755,8 +9755,45 @@ function ntBetaQrSvg(rows){
   let path='';for(let y=0;y<49;y++)for(let x=0;x<49;x++)if(rows[y][x]==='1')path+='M'+(x+4)+' '+(y+4)+'h1v1h-1z';
   return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 57 57" width="228" height="228" style="display:block;width:min(228px,100%);height:auto;aspect-ratio:1;margin:12px auto;background:white;border-radius:8px" shape-rendering="crispEdges" aria-label="网易云官方登录二维码" role="img"><rect width="57" height="57" fill="#fff"/><path fill="#111" d="'+path+'"/></svg>';
 }
+
+function ntBetaQrVerificationUrl(value){
+  if(typeof value!=='string'||value.length>4096||/[\u0000-\u001f\u007f]/.test(value))return '';
+  try{
+    const u=new URL(value),hosts=['qa-yyy.igame.163.com','music.163.com','reg.163.com','passport.163.com','id.163.com'];
+    return u.protocol==='https:'&&hosts.includes(u.hostname)&&!u.username&&!u.password&&!u.port?u.href:'';
+  }catch{return '';}
+}
+function ntBetaQrVerificationMarkup(s){
+  const v=s.verification,url=ntBetaQrVerificationUrl(v.url),canResume=!!s.ticket&&Date.now()<s.deadline;
+  const link=url?'<div class="row"><a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" style="display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 14px;border:1px solid var(--line);border-radius:10px;color:inherit">前往安全验证</a><button type="button" onclick="ntBetaQrCopyVerification()">复制验证链接</button></div>':
+    '<p class="muted">网易云没有返回可用的官方验证链接，无法直接打开本次验证页。请在 <a href="https://music.163.com/" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">网易云官网</a> 正常登录 Char 的账号，并按官方提示完成安全验证。</p>';
+  return '<div class="panel" role="region" aria-label="网易云安全验证"><h3>需要网易云安全验证（8821）</h3><p class="muted">网易云要求额外验证，眠龙已停止自动检查。'+(url?'请在网易云返回的官方页面完成验证；该页面也可能仅提供安全风险说明。':'若官方页面没有提供验证步骤，请勿反复扫码。')+'</p>'+link+
+    '<p class="muted">完成官方验证后回到这里；如原二维码已经过期，需要重新生成。</p><div class="row"><button type="button" class="primary" onclick="ntBetaQrResumeVerification()" '+(v.busy?'disabled':'')+'>'+(v.busy?'正在检查…':canResume?'验证完成，检查授权':'验证完成，重新生成')+'</button><button type="button" onclick="ntBetaQrCancel()">取消</button></div><p class="muted" role="status" aria-live="polite">'+esc(s.message||'等待你完成网易云官方安全验证。')+'</p></div>';
+}
+function ntBetaQrRequireVerification(s,data){
+  clearTimeout(ntBetaQrTimer);ntBetaQrTimer=0;
+  if(typeof data.ticket==='string'&&s.ticket)s.ticket=data.ticket;else s.ticket='';
+  s.verification={url:ntBetaQrVerificationUrl(data.verification_url),busy:false};
+  s.message='等待你完成网易云官方安全验证。';
+  ntBetaQrPaint();
+}
+async function ntBetaQrCopyVerification(){
+  const url=ntBetaQrVerificationUrl(ntBetaQrSession?.verification?.url);
+  if(!url)return;
+  try{await navigator.clipboard.writeText(url);toast('已复制官方验证链接，请勿分享给他人。');}
+  catch{toast('复制失败，请长按「前往安全验证」链接复制，或直接点击打开。');}
+}
+async function ntBetaQrResumeVerification(){
+  const s=ntBetaQrSession;
+  if(!s||!ntBetaQrIsCurrent(s)||!s.verification||s.verification.busy||s.controller)return;
+  if(!s.ticket||Date.now()>=s.deadline){ntBetaQrStop('可重新生成二维码。');ntBetaQrPaint();await ntBetaStartQr();return;}
+  s.verification.busy=true;s.message='正在重新检查网易云授权…';ntBetaQrPaint();
+  await ntBetaQrPoll(s,true);
+}
+
 function ntBetaQrMarkup(){
-  const s=ntBetaQrSession,qr=s?.matrix?ntBetaQrSvg(s.matrix):'';
+  const s=ntBetaQrSession;if(s?.verification)return ntBetaQrVerificationMarkup(s);
+  const qr=s?.matrix?ntBetaQrSvg(s.matrix):'';
   return '<p class="muted">请使用 Char 的独立网易云账号扫码，并在网易云 App 中确认登录。手机端可保存或截图二维码，再尝试从网易云扫一扫的相册入口识别；若 App 不支持相册识别，请使用另一台手机扫码。</p>'+
     (qr?qr+'<div class="row"><button type="button" onclick="ntBetaQrDownload()">保存二维码</button><button type="button" onclick="ntBetaQrCancel()">取消扫码</button></div>':'<button type="button" class="primary" onclick="ntBetaStartQr()" '+(s?'disabled':'')+'>'+(s?'正在生成或验证…':'生成登录二维码')+'</button>')+
     '<p class="muted" role="status" aria-live="polite">'+esc(s?.message||ntBetaQrMessage||'扫码登录为内测方式，二维码有效期约 3 分钟。授权不会写入存档或聊天记录。')+'</p>';
@@ -9801,29 +9838,32 @@ async function ntBetaStartQr(){
   ntBetaQrSession=s;ntBetaQrPaint();
   try{
     const data=await ntBetaQrRequest(s,'start');if(!ntBetaQrIsCurrent(s))return;
+    if(data.status==='verification_required'){ntBetaQrRequireVerification(s,data);return;}
     if(data.status!=='waiting'||typeof data.ticket!=='string'||!ntBetaQrSvg(data.matrix))throw Error('网易云扫码会话格式不兼容。');
     s.ticket=data.ticket;s.matrix=data.matrix;s.deadline=Date.now()+180000;s.message='等待使用网易云 App 扫码…';ntBetaQrPaint();
     ntBetaQrTimer=setTimeout(()=>ntBetaQrPoll(s),3000);
   }catch(error){if(ntBetaQrIsCurrent(s)){ntBetaQrStop(mcpSafeError(error,{ledgerToken:login}));ntBetaQrPaint();}}
 }
-async function ntBetaQrPoll(s){
+async function ntBetaQrPoll(s,manualVerification=false){
   if(!ntBetaQrIsCurrent(s)){if(s===ntBetaQrSession){ntBetaQrStop('已结束扫码，请重新生成。');ntBetaQrPaint();}return;}
+  if(s.verification&&!manualVerification)return;
   if(Date.now()>=s.deadline){ntBetaQrStop('二维码已过期，请重新生成。');ntBetaQrPaint();return;}
-  if(document.hidden){ntBetaQrTimer=setTimeout(()=>ntBetaQrPoll(s),3000);return;}
+  if(document.hidden){if(s.verification){s.verification.busy=false;s.message='返回眠龙后，请重新检查授权。';ntBetaQrPaint();}else ntBetaQrTimer=setTimeout(()=>ntBetaQrPoll(s),3000);return;}
   try{
     const data=await ntBetaQrRequest(s,'poll');if(!ntBetaQrIsCurrent(s))return;
+    if(data.status==='verification_required'){ntBetaQrRequireVerification(s,data);return;}
     if(data.status==='expired'){ntBetaQrStop('二维码已过期，请重新生成。');ntBetaQrPaint();return;}
     if(data.status==='waiting'||data.status==='scanned'){
       if(typeof data.ticket!=='string')throw Error('扫码会话无效，请重新生成。');
-      s.ticket=data.ticket;s.message=data.status==='scanned'?'已扫码，请在网易云 App 中确认登录。':'等待扫码…';
+      s.verification=null;s.ticket=data.ticket;s.message=data.status==='scanned'?'已扫码，请在网易云 App 中确认登录。':'等待扫码…';
       ntBetaQrPaint();ntBetaQrTimer=setTimeout(()=>ntBetaQrPoll(s),3000);return;
     }
     if(data.status!=='authorized'||typeof data.credential!=='string'||!data.account?.id)throw Error('网易云未返回有效授权。');
-    s.ticket='';s.matrix=null;s.message='已授权，正在验证账号及连接 MCP…';ntBetaQrPaint();
+    s.verification=null;s.ticket='';s.matrix=null;s.message='已授权，正在验证账号及连接 MCP…';ntBetaQrPaint();
     const connection=await ntBetaConnectCredential(data.credential,s.login,()=>ntBetaQrIsCurrent(s));if(!connection)return;
     if(connection.account.id!==data.account.id)throw Error('扫码账号验证不一致，请重新登录。');
     ntBetaStopSync();mcpBeta=ntBetaApplyBinding(connection,ntBetaSelectedRole);ntBetaQrStop('扫码登录成功。');render();toast('网易云 MCP 已连接。');
-  }catch(error){if(ntBetaQrIsCurrent(s)){ntBetaQrStop(mcpSafeError(error,{ledgerToken:s.login}));ntBetaQrPaint();}}
+  }catch(error){if(ntBetaQrIsCurrent(s)){const msg=mcpSafeError(error,{ledgerToken:s.login});if(s.verification){s.verification.busy=false;s.message=msg+' 请完成官方验证后再手动检查。';}else ntBetaQrStop(msg);ntBetaQrPaint();}}
 }
 
 

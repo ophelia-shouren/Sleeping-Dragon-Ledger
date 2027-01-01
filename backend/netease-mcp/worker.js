@@ -246,6 +246,23 @@ async function ntQrOpen(ticket,token){
   if(Date.now()>=obj.expires)return null;
   return obj;
 }
+
+// Surface only an explicit verification URL issued by NetEase itself.
+// Do not open redirects server-side, solve challenges, or retry them automatically.
+const ntOfficialAuthHosts=new Set(['qa-yyy.igame.163.com','music.163.com','reg.163.com','passport.163.com','id.163.com']);
+function ntQrVerificationUrl(data){
+  const raw=data?.redirectUrl??data?.data?.redirectUrl??data?.redirect_url??data?.data?.redirect_url;
+  if(typeof raw!=='string'||raw.length>4096||/[\u0000-\u001f\u007f]/.test(raw))return '';
+  try{
+    const url=new URL(raw);
+    if(url.protocol!=='https:'||!ntOfficialAuthHosts.has(url.hostname)||url.username||url.password||url.port)return '';
+    return url.href;
+  }catch{return '';}
+}
+function ntQrVerificationResponse(data,extra={}){
+  return json({status:'verification_required',code:8821,verification_url:ntQrVerificationUrl(data),...extra});
+}
+
 async function ntQr(req,token){
   if(req.method!=='POST'||!req.headers.get('content-type')?.startsWith('application/json'))throw fail('只接受 JSON 扫码请求。',405);
   const raw=await req.text();if(raw.length>16000)throw fail('扫码请求过大。',413);
@@ -253,6 +270,7 @@ async function ntQr(req,token){
   if(input?.action==='start'){
     const device=crypto.randomUUID().replaceAll('-',''),cookies={_ntes_nuid:device};
     const r=await ntQrUpstream('start',{type:3},cookies),key=r.data.unikey||r.data.data?.unikey;
+    if(Number(r.data.code)===8821)return ntQrVerificationResponse(r.data);
     if(Number(r.data.code)!==200||typeof key!=='string'||!/^[A-Za-z0-9_-]{8,150}$/.test(key))throw fail('网易云未返回有效扫码会话（代码 '+ntText(r.data.code||'未知',12)+'）。',502);
     delete r.cookies.MUSIC_U;
     const expires=Date.now()+180000,link='https://music.163.com/login?codekey='+encodeURIComponent(key);
@@ -262,6 +280,7 @@ async function ntQr(req,token){
     const s=await ntQrOpen(input.ticket,token);if(!s)return json({status:'expired'});
     const r=await ntQrUpstream('poll',{type:3,key:s.key},s.cookies),code=Number(r.data.code);
     if(code===800)return json({status:'expired'});
+    if(code===8821){delete r.cookies.MUSIC_U;return ntQrVerificationResponse(r.data,{expires:s.expires,ticket:await ntQrTicket({...s,cookies:r.cookies},token)});}
     if(code===801||code===802){delete r.cookies.MUSIC_U;return json({status:code===801?'waiting':'scanned',ticket:await ntQrTicket({...s,cookies:r.cookies},token)});}
     if(code!==803)throw fail('网易云扫码授权未完成（代码 '+ntText(r.data.code||'未知',12)+'）。',502);
     const music=r.cookies.MUSIC_U||'',csrf=r.cookies.__csrf||'';
@@ -290,7 +309,7 @@ async function ntLedgerIdentity(req,env){
 }
 async function ntServiceHealth(env,probe){
   const binding=typeof env?.LEDGER_AUTH?.fetch==='function';
-  const result={service:'sleeping-dragon-netease-mcp',revision:'netease-mcp-beta-3-internal-auth',status:'ready',ledger_auth_binding:binding?'configured':'missing'};
+  const result={service:'sleeping-dragon-netease-mcp',revision:'netease-mcp-beta-4-verification',status:'ready',ledger_auth_binding:binding?'configured':'missing'};
   if(probe){
     if(!binding)result.ledger_auth_service='missing';
     else {
