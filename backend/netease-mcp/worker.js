@@ -324,8 +324,53 @@ async function ntServiceHealth(env,probe){
   }
   return json(result);
 }
+
+const ntRoomChatCodeHash='58a3c3b46f0d65a0f47172f900e356e00f8ef4b8cd1cb5a7934ebe0bc35dbcb5';
+async function ntRoomChatGateway(c,identity,params,env){
+  const code=String(params?.code||'');
+  if(code.length>80||ntHex(await crypto.subtle.digest('SHA-256',ntEnc.encode(code)))!==ntRoomChatCodeHash)throw fail('房间聊天内测授权无效。',403);
+  const action=params?.action;
+  if(!['start','poll','reply','stop','health'].includes(action))throw fail('无效房间聊天操作。');
+  const target=env.NT_ROOM_BRIDGE_URL,secret=env.NT_ROOM_BRIDGE_SECRET;
+  if(typeof target!=='string'||typeof secret!=='string'||secret.length<32)throw fail('房间聊天消息桥尚未部署；目前只能使用控歌功能。',503);
+  let url;try{url=new URL(target);if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash)throw Error();}catch{throw fail('消息桥配置无效。',503);}
+  const call=async data=>{
+    let response;try{response=await fetch(new URL('/room-chat',url),{method:'POST',headers:{Authorization:'Bearer '+secret,'Content-Type':'application/json'},body:JSON.stringify(data),redirect:'error',signal:AbortSignal.timeout(60000)});}catch{throw fail('房间聊天消息桥暂不可用。',502);}
+    const result=await response.json().catch(()=>null);
+    if(!response.ok||!result||result.ok!==true)throw fail('消息桥未确认操作（'+(result?.error&&/^[A-Z_0-9]{1,48}$/.test(result.error)?result.error:'HTTP_'+response.status)+'）。',502);
+    return result;
+  };
+  if(action==='health')return call({action});
+  const account=await ntAccount(c);
+  const owner=ntHex(await crypto.subtle.digest('SHA-256',ntEnc.encode(identity+'|'+account.id)));
+  if(action==='stop'){
+    if(!/^[a-f0-9-]{36}$/.test(String(params.session||'')))throw fail('会话无效。');
+    return call({action,owner,session:params.session});
+  }
+  const status=await ntFetch(c,'weapi','/listen/together/status/get'),data=status.data||{},info=data.roomInfo||status.roomInfo||{};
+  if(data.inRoom!==true&&status.inRoom!==true)throw fail('Char 尚未加入一起听房间。');
+  const room=ntRoomId(info.roomId||data.roomId);
+  if(action==='start'){
+    const peer=ntId(params.inviter,'User 网易云数字 ID');
+    if(peer===account.id)throw fail('User 与 Char 必须是两个独立账号。');
+    const chatRoom=ntId(info.chatRoomId||data.chatRoomId,'聊天室 ID');
+    // Fetch only the official Listen Together IM credential, not audio or general private messages.
+    let response;try{response=await fetch('https://interface3.music.163.com/api/middle/im/token/get?bizName=music_listenTogether',{headers:{Cookie:'MUSIC_U='+c.music+'; __csrf='+c.csrf+'; osver=15.5; os=osx; appver=3.1.10.5100; channel=netease; versioncode=140; resolution=1920x1080; buildver='+Math.floor(Date.now()/1000)+'; requestId='+Date.now()+'_0001',Accept:'application/json','User-Agent':'Mozilla/5.0'},redirect:'error',signal:AbortSignal.timeout(12000)});}catch{throw fail('网易云信授权请求失败。',502);}
+    const tokenData=await response.json().catch(()=>null),nim=tokenData?.data;
+    if(!response.ok||Number(tokenData?.code)!==200||typeof nim?.accId!=='string'||typeof nim?.token!=='string'||nim.accId.length>200||nim.token.length>2000)throw fail('网易云信未返回有效聊天室授权。',502);
+    return call({action,owner,room,chatRoom,peer,account,nim:{id:nim.accId,token:nim.token}});
+  }
+  if(!/^[a-f0-9-]{36}$/.test(String(params.session||'')))throw fail('会话无效。');
+  const request={action,owner,room,session:params.session};
+  if(action==='reply'){
+    if(typeof params.event!=='string'||params.event.length>100||typeof params.text!=='string'||!params.text.trim()||[...params.text].length>300)throw fail('回复参数不符合要求。');
+    request.event=params.event;request.text=params.text.trim();
+  }
+  return call(request);
+}
+
 async function ntMcp(req,env){
-  await ntLedgerIdentity(req,env);
+  const identity=await ntLedgerIdentity(req,env);
   if(req.method!=='POST'||!req.headers.get('content-type')?.startsWith('application/json'))throw fail('只接受 MCP JSON 请求。',405);
   const c=ntCredential(req),raw=await req.text();
   if(raw.length>16000)throw fail('MCP 请求过大。',413);
@@ -340,6 +385,7 @@ async function ntMcp(req,env){
     }
     if(msg.method==='tools/list')return reply({tools:ntTools});
     if(msg.method==='ledger/heartbeat')return reply(await ntStatus(c,true));
+    if(msg.method==='ledger/room_chat')return reply(await ntRoomChatGateway(c,identity,msg.params,env));
     if(msg.method==='tools/call'){
       const name=msg.params?.name,args=msg.params?.arguments??{};
       if(!ntTools.some(t=>t.name===name)||!args||typeof args!=='object'||Array.isArray(args))throw fail('工具或参数无效。');

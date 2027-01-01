@@ -1,0 +1,11 @@
+{
+  "name": "sleeping-dragon-netease-room-chat",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.16 <23"
+  },
+  "dependencies": {
+    "node-nim": "10.10.13"
+  }
+}

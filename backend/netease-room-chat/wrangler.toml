@@ -1,0 +1,17 @@
+name = "sleeping-dragon-netease-room-chat"
+main = "container-worker.js"
+compatibility_date = "2026-12-31"
+workers_dev = true
+
+[[containers]]
+class_name = "RoomBridge"
+image = "./Dockerfile"
+max_instances = 1
+
+[[durable_objects.bindings]]
+name = "ROOM_BRIDGE"
+class_name = "RoomBridge"
+
+[exports.RoomBridge]
+type = "durable-object"
+storage = "sqlite"
