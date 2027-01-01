@@ -82,10 +82,16 @@ async function ntFetch(credential,mode,path,payload={}){
   if(!data||Number(data.code)!==200)throw fail('网易云拒绝操作（代码 '+ntText(data?.code||'未知',12)+'），请核对登录、房间状态或接口兼容性。',502);
   return data;
 }
-async function ntAccount(c){
+async function ntAccount(c,roomProfile=false){
   const r=await ntFetch(c,'weapi','/nuser/account/get'),id=r.account?.id??r.profile?.userId;
   if(!id)throw Object.assign(fail('Char 的网易云授权已失效，请重新填写。',401),{kind:'netease_auth_expired'});
-  return {id:ntId(id),nickname:ntText(r.profile?.nickname)};
+  const account={id:ntId(id),nickname:ntText(r.profile?.nickname)};
+  if(roomProfile){
+    const avatar=ntText(r.profile?.avatarUrl,2048),gender=r.profile?.gender;
+    if(/^https?:\/\//i.test(avatar))account.avatar=avatar;
+    if(Number.isInteger(gender)&&gender>=0&&gender<=2)account.gender=gender;
+  }
+  return account;
 }
 async function ntRoom(c){
   const r=await ntFetch(c,'weapi','/listen/together/status/get'),d=r.data||{},info=d.roomInfo||r.roomInfo||{};
@@ -341,7 +347,7 @@ async function ntRoomChatGateway(c,identity,params,env){
     return result;
   };
   if(action==='health')return call({action});
-  const account=await ntAccount(c);
+  const account=await ntAccount(c,action==='start');
   const owner=ntHex(await crypto.subtle.digest('SHA-256',ntEnc.encode(identity+'|'+account.id)));
   if(action==='stop'){
     if(!/^[a-f0-9-]{36}$/.test(String(params.session||'')))throw fail('会话无效。');
@@ -351,6 +357,7 @@ async function ntRoomChatGateway(c,identity,params,env){
   if(data.inRoom!==true&&status.inRoom!==true)throw fail('Char 尚未加入一起听房间。');
   const room=ntRoomId(info.roomId||data.roomId);
   if(action==='start'){
+    if(!account.nickname||!account.avatar||!Number.isSafeInteger(Number(account.id)))throw fail('网易云未返回完整 Char 昵称或头像，暂不能发送房间消息。',502);
     const peer=ntId(params.inviter,'User 网易云数字 ID');
     if(peer===account.id)throw fail('User 与 Char 必须是两个独立账号。');
     const chatRoom=ntId(info.chatRoomId||data.chatRoomId,'聊天室 ID');

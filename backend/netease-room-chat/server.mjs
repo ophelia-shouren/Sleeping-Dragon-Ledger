@@ -79,10 +79,10 @@ async function start(p){
       });
     });
     await ready;
-    const connected=await command(s,'connect',{chatRoomId:p.chatRoom,accId:p.nim.id,token:p.nim.token,profile:{nick:String(p.account.nickname||'').slice(0,100)}},35000);
+    const connected=await command(s,'connect',{chatRoomId:p.chatRoom,accId:p.nim.id,token:p.nim.token,profile:{nick:String(p.account.nickname||'').slice(0,100),avatar:typeof p.account.avatar==='string'?p.account.avatar.slice(0,2048):''}},35000);
     if(connected.ev!=='connected'||active!==s)throw fail('ROOM_NOT_CONNECTED',502);
     s.connected=true;s.started=Date.now();s.last=Date.now();
-    return {session:s.id,connected:true};
+    return {session:s.id,connected:true,revision:'room-chat-profile-v2'};
   }catch(e){cleanup(s);throw e;}
 }
 function lookup(p){
@@ -91,6 +91,16 @@ function lookup(p){
   if(p.action!=='stop'&&p.room!==s.room){cleanup(s);throw fail('ROOM_CHANGED',409);}
   if(!s.connected||Date.now()-s.last>ttl){cleanup(s);throw fail('SESSION_EXPIRED',409);}
   s.last=Date.now();return s;
+}
+// The NetEase music app consumes serverExt to render the actual sender and bubble.
+// The IM send callback by itself only acknowledges SDK acceptance.
+function buildRoomText(s,text,id){
+  const account=s.account,userId=Number(account.id);
+  if(!Number.isSafeInteger(userId)||userId<=0||!account.nickname||!/^https?:\/\//i.test(account.avatar||''))throw fail('CHAR_PROFILE_INCOMPLETE',502);
+  const serverExt={userId,nickname:String(account.nickname).slice(0,200),avatarUrl:String(account.avatar).slice(0,2048),msgId:parseInt(id.replace(/-/g,'').slice(0,12),16)%90000000000+10000000000};
+  if(Number.isInteger(account.gender)&&account.gender>=0&&account.gender<=2)serverExt.gender=account.gender;
+  const ext={serverExt,appName:'music',clientExt:{bizType:'listenTogether',ltType:'FRIEND',roomId:s.room,clientMsgId:id}};
+  return {msg_type_:0,msg_attach_:text.trim(),msg_body_:'',client_msg_id_:id,sub_type_:0,msg_setting_:{ext_:JSON.stringify(ext),history_save_:true,route_enabled_:true}};
 }
 async function handle(p){
   if(p.action==='health')return {configured:true};
@@ -105,11 +115,10 @@ async function handle(p){
   // Claim once before sending: ambiguous delivery is not automatically retried.
   s.events.shift();
   try{
-    const id=randomUUID(),ext={appName:'music',clientExt:{bizType:'listenTogether',ltType:'FRIEND',roomId:s.room,clientMsgId:id}};
-    const msg={msg_type_:0,msg_attach_:p.text.trim(),msg_body_:'',client_msg_id_:id,sub_type_:0,msg_setting_:{ext_:JSON.stringify(ext),history_save_:true,route_enabled_:true}};
+    const id=randomUUID(),msg=buildRoomText(s,p.text,id);
     const result=await command(s,'send',{msg});
     if(result.ev!=='sent'||Number(result.code)!==200)throw fail('DELIVERY_UNCONFIRMED',502);
-    return {delivered:true,event:p.event};
+    return {accepted:true,clientMessageId:id,event:p.event};
   }catch(e){cleanup(s);throw e;}
   finally{s.busy=false;}
 }

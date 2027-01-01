@@ -10114,7 +10114,7 @@ async function ntRoomChatPoll(s){
     if(!ntRoomChatValid(s)||document.hidden)return;
     if(data.overflow)throw Error('新消息积压过多，请停止后重新连接。');
     const event=data.event;
-    if(!event){ntRoomChatUpdate(data.unmatched?'等待本人消息；已忽略 '+data.unmatched+' 条无法确认发送者的文字。':'已连接，等待你在网易云房间发文字。');return;}
+    if(!event){ntRoomChatUpdate(data.unmatched?'等待本人消息；已忽略 '+data.unmatched+' 条无法确认发送者的文字。':(s.lastReply||'已连接，等待你在网易云房间发文字。'));return;}
     if(typeof event.id!=='string'||typeof event.text!=='string'||!event.text.trim())throw Error('消息桥返回无效文字。');
     const c=contact(s.role),p=profileFor(c);if(!p)throw Error('角色模型预设不可用。');
     ntRoomChatUpdate('已收到你的房间消息，Char 正在回复…');
@@ -10126,10 +10126,11 @@ async function ntRoomChatPoll(s){
     const reply=[...dialogueReply(response).trim()].slice(0,300).join('');
     if(!reply)throw Error('角色没有生成有效的文字回复。');
     const sent=await mcpRpc(s.connection,'ledger/room_chat',{action:'reply',code:s.code,session:s.id,event:event.id,text:reply});
-    if(!sent?.delivered)throw Error('网易云未确认送达。');
+    if(!sent?.accepted&&!sent?.delivered)throw Error('云信未确认接收发送请求。');
     if(!ntRoomChatValid(s))return;
     s.history=[...s.history,{role:'user',content:event.text},{role:'assistant',content:reply}].slice(-16);
-    ntRoomChatUpdate('Char 的房间回复已确认送达。');
+    s.lastReply='云信已接收 Char 回复（App 是否显示待核对）：'+reply;
+    ntRoomChatUpdate(s.lastReply);
   }catch(error){
     if(ntRoomChatSession===s)ntRoomChatStop('房间聊天已暂停：'+mcpSafeError(error,s.connection)+'（未自动重发）');
   }finally{

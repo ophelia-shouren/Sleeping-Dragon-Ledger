@@ -7,3 +7,7 @@ workers_dev = true
 [[services]]
 binding = "LEDGER_AUTH"
 service = "sleeping-dragon-ledger"
+
+# Public bridge endpoint only. NT_ROOM_BRIDGE_SECRET stays encrypted in Cloudflare.
+[vars]
+NT_ROOM_BRIDGE_URL = "https://sleeping-dragon-room-chat.onrender.com/"
