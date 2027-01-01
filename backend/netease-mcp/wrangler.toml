@@ -1,0 +1,4 @@
+name = "sleeping-dragon-netease-mcp"
+main = "worker.js"
+compatibility_date = "2026-12-30"
+workers_dev = true
