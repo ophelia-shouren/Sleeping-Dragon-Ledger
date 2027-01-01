@@ -9731,6 +9731,101 @@ function ntBetaCredentials(raw){
   if(!/^[A-Za-z0-9%_+./=-]{16,3000}$/.test(music)||!/^[A-Za-z0-9_-]{8,128}$/.test(csrf))throw Error('需要已授权 Char 网易云账号的 MUSIC_U 和 __csrf；请勿输入账号密码。');
   return btoa(JSON.stringify({music,csrf,device:crypto.randomUUID().replaceAll('-','')}));
 }
+
+let ntBetaLoginMode='qr',ntBetaQrSession=null,ntBetaQrTimer=0,ntBetaQrMessage='';
+function ntBetaLedgerLogin(){
+  const login=localStorage.getItem('sleeping-dragon-online-session-v1')||'';
+  if(!/^[a-f0-9]{64}$/.test(login))throw Error('请先在眠龙在线聊天登录账号，并完成昵称设置。');
+  return login;
+}
+function ntBetaQrStop(message=''){
+  clearTimeout(ntBetaQrTimer);ntBetaQrTimer=0;
+  if(ntBetaQrSession){ntBetaQrSession.controller?.abort();ntBetaQrSession.ticket='';ntBetaQrSession.matrix=null;}
+  ntBetaQrSession=null;ntBetaQrMessage=message;
+}
+function ntBetaQrIsCurrent(s){
+  return s===ntBetaQrSession&&s.serial===mcpBetaSerial&&ntBetaLoginMode==='qr'&&mcpBetaActive()&&!deviceLocked&&page==='backup'&&localStorage.getItem('sleeping-dragon-online-session-v1')===s.login;
+}
+function ntBetaSwitchLogin(mode){
+  if(!['qr','cookie'].includes(mode)||mode===ntBetaLoginMode)return;
+  ntBetaQrStop();mcpBetaSerial++;ntBetaLoginMode=mode;render();
+}
+function ntBetaQrSvg(rows){
+  if(!Array.isArray(rows)||rows.length!==49||!rows.every(row=>typeof row==='string'&&/^[01]{49}$/.test(row)))return '';
+  let path='';for(let y=0;y<49;y++)for(let x=0;x<49;x++)if(rows[y][x]==='1')path+='M'+(x+4)+' '+(y+4)+'h1v1h-1z';
+  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 57 57" width="228" height="228" style="display:block;width:min(228px,100%);height:auto;aspect-ratio:1;margin:12px auto;background:white;border-radius:8px" shape-rendering="crispEdges" aria-label="网易云官方登录二维码" role="img"><rect width="57" height="57" fill="#fff"/><path fill="#111" d="'+path+'"/></svg>';
+}
+function ntBetaQrMarkup(){
+  const s=ntBetaQrSession,qr=s?.matrix?ntBetaQrSvg(s.matrix):'';
+  return '<p class="muted">请使用 Char 的独立网易云账号扫码，并在网易云 App 中确认登录。手机端可保存或截图二维码，再尝试从网易云扫一扫的相册入口识别；若 App 不支持相册识别，请使用另一台手机扫码。</p>'+
+    (qr?qr+'<div class="row"><button type="button" onclick="ntBetaQrDownload()">保存二维码</button><button type="button" onclick="ntBetaQrCancel()">取消扫码</button></div>':'<button type="button" class="primary" onclick="ntBetaStartQr()" '+(s?'disabled':'')+'>'+(s?'正在生成或验证…':'生成登录二维码')+'</button>')+
+    '<p class="muted" role="status" aria-live="polite">'+esc(s?.message||ntBetaQrMessage||'扫码登录为内测方式，二维码有效期约 3 分钟。授权不会写入存档或聊天记录。')+'</p>';
+}
+function ntBetaQrPaint(){const box=$('ntBetaQrBody');if(box)box.innerHTML=ntBetaQrMarkup();}
+function ntBetaQrCancel(){ntBetaQrStop('已取消扫码，可重新生成。');ntBetaQrPaint();}
+function ntBetaQrDownload(){
+  const rows=ntBetaQrSession?.matrix;if(!rows)return;
+  try{
+    const size=57*8,canvas=document.createElement('canvas');canvas.width=canvas.height=size;
+    const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,size,size);ctx.fillStyle='#111';
+    rows.forEach((row,y)=>{for(let x=0;x<49;x++)if(row[x]==='1')ctx.fillRect((x+4)*8,(y+4)*8,8,8);});
+    const a=document.createElement('a');a.href=canvas.toDataURL('image/png');a.download='眠龙-网易云扫码.png';a.click();
+    toast('如果设备未保存图片，也可截图后在网易云扫一扫中尝试从相册识别。');
+  }catch{toast('当前设备不支持保存，请截图二维码，或使用另一台手机扫码。');}
+}
+async function ntBetaQrRequest(s,action){
+  if(!ntBetaQrIsCurrent(s))throw Error('扫码会话已取消。');
+  const controller=new AbortController();s.controller=controller;
+  const timeout=setTimeout(()=>controller.abort(),25000);
+  try{
+    const resp=await fetch(ntBetaEndpoint+'/qr',{method:'POST',headers:{Authorization:'Bearer '+s.login,'Content-Type':'application/json'},body:JSON.stringify({action,...(action==='poll'?{ticket:s.ticket}:{})}),credentials:'omit',redirect:'error',signal:controller.signal});
+    const data=await resp.json().catch(()=>null);
+    if(!resp.ok||!data)throw Error(typeof data?.error==='string'?data.error:'扫码服务暂不可用（HTTP '+resp.status+'）。');
+    return data;
+  }finally{clearTimeout(timeout);if(s.controller===controller)s.controller=null;}
+}
+async function ntBetaConnectCredential(credential,login,valid){
+  const connection={provider:'netease',url:ntBetaEndpoint,credential,ledgerToken:login,token:'',sequence:0,version:'',session:'',role:'',allowed:[],tools:[]};
+  connection.tools=await mcpDiscover(connection);
+  if(!valid())return null;
+  const result=await mcpRpc(connection,'tools/call',{name:'netease_account',arguments:{}});
+  if(!result?.structuredContent?.id)throw Error('未能确认网易云账号身份。');
+  connection.account=result.structuredContent;
+  return valid()?connection:null;
+}
+async function ntBetaStartQr(){
+  if(!mcpBetaActive()||deviceLocked||ntBetaQrSession||ntBetaLoginMode!=='qr')return;
+  let login;try{login=ntBetaLedgerLogin();}catch(error){ntBetaQrMessage=error.message;ntBetaQrPaint();return;}
+  if(!confirm('生成网易云官方登录二维码，由你亲自在网易云 App 中确认 Char 账号授权。授权凭证仅发送至眠龙专用 Cloudflare 后端及网易云，当前页面关闭后清除。继续？'))return;
+  const s={login,serial:++mcpBetaSerial,ticket:'',matrix:null,deadline:Date.now()+180000,message:'正在向网易云申请登录二维码…'};
+  ntBetaQrSession=s;ntBetaQrPaint();
+  try{
+    const data=await ntBetaQrRequest(s,'start');if(!ntBetaQrIsCurrent(s))return;
+    if(data.status!=='waiting'||typeof data.ticket!=='string'||!ntBetaQrSvg(data.matrix))throw Error('网易云扫码会话格式不兼容。');
+    s.ticket=data.ticket;s.matrix=data.matrix;s.deadline=Date.now()+180000;s.message='等待使用网易云 App 扫码…';ntBetaQrPaint();
+    ntBetaQrTimer=setTimeout(()=>ntBetaQrPoll(s),3000);
+  }catch(error){if(ntBetaQrIsCurrent(s)){ntBetaQrStop(mcpSafeError(error,{ledgerToken:login}));ntBetaQrPaint();}}
+}
+async function ntBetaQrPoll(s){
+  if(!ntBetaQrIsCurrent(s)){if(s===ntBetaQrSession){ntBetaQrStop('已结束扫码，请重新生成。');ntBetaQrPaint();}return;}
+  if(Date.now()>=s.deadline){ntBetaQrStop('二维码已过期，请重新生成。');ntBetaQrPaint();return;}
+  if(document.hidden){ntBetaQrTimer=setTimeout(()=>ntBetaQrPoll(s),3000);return;}
+  try{
+    const data=await ntBetaQrRequest(s,'poll');if(!ntBetaQrIsCurrent(s))return;
+    if(data.status==='expired'){ntBetaQrStop('二维码已过期，请重新生成。');ntBetaQrPaint();return;}
+    if(data.status==='waiting'||data.status==='scanned'){
+      if(typeof data.ticket!=='string')throw Error('扫码会话无效，请重新生成。');
+      s.ticket=data.ticket;s.message=data.status==='scanned'?'已扫码，请在网易云 App 中确认登录。':'等待扫码…';
+      ntBetaQrPaint();ntBetaQrTimer=setTimeout(()=>ntBetaQrPoll(s),3000);return;
+    }
+    if(data.status!=='authorized'||typeof data.credential!=='string'||!data.account?.id)throw Error('网易云未返回有效授权。');
+    s.ticket='';s.matrix=null;s.message='已授权，正在验证账号及连接 MCP…';ntBetaQrPaint();
+    const connection=await ntBetaConnectCredential(data.credential,s.login,()=>ntBetaQrIsCurrent(s));if(!connection)return;
+    if(connection.account.id!==data.account.id)throw Error('扫码账号验证不一致，请重新登录。');
+    ntBetaStopSync();mcpBeta=connection;ntBetaQrStop('扫码登录成功。');render();toast('网易云 MCP 已连接。');
+  }catch(error){if(ntBetaQrIsCurrent(s)){ntBetaQrStop(mcpSafeError(error,{ledgerToken:s.login}));ntBetaQrPaint();}}
+}
+
 function ntBetaRoomText(result){
   if(!result)return '尚未查询房间状态';
   if(result.in_room===false)return '未加入一起听房间';
@@ -9743,13 +9838,16 @@ function ntBetaSettings(){
   const connected=ntBetaConnected();
   return '<section class="panel"><div class="row between"><h2>网易云 · 一起听</h2><span class="muted">'+(connected?'已连接':'内测')+'</span></div>'+
     '<p class="muted">使用眠龙专用 Cloudflare MCP 服务。请为 Char 准备独立的网易云账号，并用自己的账号在网易云 App 发出一起听邀请。音乐仅由网易云官方 App 播放。</p>'+
-    '<form id="ntBetaConnectForm" class="fields"><label>Char 网易云授权 Cookie（MUSIC_U；__csrf）<input type="password" name="cookie" placeholder="仅本次页面有效" required autocomplete="off" spellcheck="false"></label><button class="primary">验证账号并连接</button><p id="ntBetaConnectStatus" class="muted" role="status">'+(connected?'已验证 Char 账号 · '+esc(mcpBeta.account?.nickname||mcpBeta.account?.id||'已登录'):'请先登录眠龙在线聊天。授权内容不会写入本机备份或聊天记录。')+'</p></form>'+
+    '<div class="row" role="group" aria-label="网易云登录方式"><button type="button" class="'+(ntBetaLoginMode==='qr'?'primary':'')+'" aria-pressed="'+(ntBetaLoginMode==='qr')+'" onclick="ntBetaSwitchLogin(\'qr\')">扫码登录</button><button type="button" class="'+(ntBetaLoginMode==='cookie'?'primary':'')+'" aria-pressed="'+(ntBetaLoginMode==='cookie')+'" onclick="ntBetaSwitchLogin(\'cookie\')">Cookie 登录</button></div>'+
+    (connected?'<p class="muted">已验证 Char 账号 · '+esc(mcpBeta.account?.nickname||mcpBeta.account?.id||'已登录')+'</p>':'')+
+    (ntBetaLoginMode==='qr'?'<div id="ntBetaQrBody">'+ntBetaQrMarkup()+'</div>':
+    '<form id="ntBetaConnectForm" class="fields"><label>Char 网易云授权 Cookie（MUSIC_U；__csrf）<input type="password" name="cookie" placeholder="仅本次页面有效" required autocomplete="off" spellcheck="false"></label><button class="primary">验证账号并连接</button><p id="ntBetaConnectStatus" class="muted" role="status">请先登录眠龙在线聊天。授权内容不会写入本机备份或聊天记录。</p></form>')+
     (connected?'<div class="panel"><h3>房间与播放</h3><p id="ntBetaRoomStatus" role="status" class="muted">'+esc(ntBetaRoomText(ntBetaRoomState))+'</p><form id="ntBetaJoinForm" class="fields"><label>你的网易云数字 ID<input name="inviter" inputmode="numeric" pattern="[0-9]{1,20}" required value="'+esc(mcpBeta.inviter||'')+'" placeholder="向 Char 发邀请的账号"></label><label>房间 ID（可选）<input name="room" maxlength="100" placeholder="留空读取你最新的邀请"></label><button class="primary">接受邀请</button></form><form id="ntBetaRoomForm"><div class="row"><button name="action" value="status">刷新当前曲目</button><button name="action" value="pause">暂停</button><button name="action" value="resume">继续</button><button name="action" value="next">下一首</button><button name="action" value="leave">退出一起听</button></div><div class="row"><button type="button" id="ntBetaSyncButton" onclick="ntBetaToggleSync()">'+(ntBetaSync?'停止同步':'开始保持同步')+'</button><button type="button" onclick="mcpBetaDisconnect()">断开授权</button></div><p class="muted">保持同步只在眠龙处于前台时运行，退出页面或后台可能导致网易云房间失活。退出一起听与断开授权是不同操作。</p></form></div>'+
       '<form id="ntBetaSearchForm" class="fields"><h3>搜索歌曲</h3><label>歌曲或歌手<input name="query" required maxlength="100" placeholder="输入歌曲名称"></label><button class="primary">搜索</button><div id="ntBetaSearchResults" role="status"></div></form><form id="ntBetaQueueForm" class="fields"><label>歌曲 ID<input name="song" inputmode="numeric" pattern="[0-9]{1,20}" required></label><button>添加到下一首</button></form><p id="ntBetaActionStatus" role="status" class="muted"></p><p class="muted">若要让 Char 在聊天中选歌、查看状态或控制播放，请在下方 MCP 角色调用权限中选择角色及对应工具。</p>':'')+'</section>';
 }
 async function ntBetaConnect(form){
   if(!mcpBetaActive()||form.dataset.busy)return;
-  const status=$('ntBetaConnectStatus'),serial=++mcpBetaSerial;
+  ntBetaQrStop();const status=$('ntBetaConnectStatus'),serial=++mcpBetaSerial;
   let connection;
   try{
     const login=localStorage.getItem('sleeping-dragon-online-session-v1')||'';
@@ -9959,11 +10057,11 @@ function mcpBetaSettings(){
       '<form id="mcpBetaTest" class="fields"><h3>手动测试</h3><label>工具<select name="tool" required>'+tools.map(t=>'<option value="'+esc(t.name)+'">'+esc(t.name)+'</option>').join('')+'</select></label><label>工具参数（JSON）<textarea name="args" rows="3" spellcheck="false">{}</textarea></label><button class="primary" '+(!tools.length?'disabled':'')+'>确认并调用</button><pre id="mcpBetaResult" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto" role="status"></pre><details><summary>查看工具说明及参数</summary>'+tools.map(t=>'<details><summary>'+esc(t.name)+'</summary><p>'+esc(t.description)+'</p><pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(JSON.stringify(t.inputSchema,null,2))+'</pre></details>').join('')+'</details></form>')+'</section>';
 }
 function mcpBetaDisconnect(){
-  ntBetaStopSync();mcpBetaSerial++;mcpBeta=null;render();toast('MCP 已断开，本次令牌与角色授权已清除。');
+  ntBetaQrStop();ntBetaStopSync();mcpBetaSerial++;mcpBeta=null;render();toast('MCP 已断开，本次令牌与角色授权已清除。');
 }
 async function connectMcpBeta(form){
   if(!mcpBetaActive()||form.dataset.busy)return;
-  const status=$('mcpBetaConnectStatus'),serial=++mcpBetaSerial;
+  ntBetaQrStop();const status=$('mcpBetaConnectStatus'),serial=++mcpBetaSerial;
   let connection;
   try{
     connection={url:mcpAddress(form.elements.url.value.trim()),token:form.elements.token.value.trim(),sequence:0,version:'',session:'',role:'',allowed:[],tools:[]};
@@ -10115,7 +10213,7 @@ async function submitMysteryEntry(form){
     if(bundle.id===mcpBetaId&&bundle.mcpBeta===true){
       const active=mcpBetaActive();
       if(commit({...state,mysteryActive:active?state.mysteryActive.filter(id=>id!==mcpBetaId):[...state.mysteryActive,mcpBetaId]})){
-        ntBetaStopSync();mcpBetaSerial++;mcpBeta=null;render();
+        ntBetaQrStop();ntBetaStopSync();mcpBetaSerial++;mcpBeta=null;render();
         $('mysteryEntryStatus').textContent=active?'已关闭 MCP 内测。':'MCP 内测已解锁，请在下方配置远程连接。';
       }
       return;
@@ -10236,6 +10334,7 @@ window.addEventListener('storage',event=>{
   }
 });
 function render(){
+  if(ntBetaQrSession&&!ntBetaQrIsCurrent(ntBetaQrSession))ntBetaQrStop('已结束扫码，请重新生成。');
   document.body.dataset.nativeSelection=['home','chat'].includes(page)?'off':'on';
   const fullChat=page==='chat'&&!!contact(activeContact)&&!deviceLocked;
   document.body.classList.toggle('full-chat',fullChat);
