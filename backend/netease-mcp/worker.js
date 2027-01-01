@@ -75,14 +75,16 @@ async function ntFetch(credential,mode,path,payload={}){
   }
   let response;
   try{response=await fetch(url,{method:body?'POST':'GET',headers,body:body?new URLSearchParams(body):undefined,redirect:'error',signal:AbortSignal.timeout(12000)});}catch{throw fail('网易云连接失败或超时。',502);}
+  if(response.status===401)throw Object.assign(fail('网易云账号授权已失效，请重新登录。',401),{kind:'netease_auth_expired'});
   if(!response.ok)throw fail('网易云返回 HTTP '+response.status+'。',502);
   const data=await response.json().catch(()=>null);
+  if([301,401].includes(Number(data?.code)))throw Object.assign(fail('网易云账号授权已失效，请重新登录。',401),{kind:'netease_auth_expired'});
   if(!data||Number(data.code)!==200)throw fail('网易云拒绝操作（代码 '+ntText(data?.code||'未知',12)+'），请核对登录、房间状态或接口兼容性。',502);
   return data;
 }
 async function ntAccount(c){
   const r=await ntFetch(c,'weapi','/nuser/account/get'),id=r.account?.id??r.profile?.userId;
-  if(!id)throw fail('Char 的网易云授权已失效，请重新填写。',401);
+  if(!id)throw Object.assign(fail('Char 的网易云授权已失效，请重新填写。',401),{kind:'netease_auth_expired'});
   return {id:ntId(id),nickname:ntText(r.profile?.nickname)};
 }
 async function ntRoom(c){
@@ -309,7 +311,7 @@ async function ntLedgerIdentity(req,env){
 }
 async function ntServiceHealth(env,probe){
   const binding=typeof env?.LEDGER_AUTH?.fetch==='function';
-  const result={service:'sleeping-dragon-netease-mcp',revision:'netease-mcp-beta-4-verification',status:'ready',ledger_auth_binding:binding?'configured':'missing'};
+  const result={service:'sleeping-dragon-netease-mcp',revision:'netease-mcp-beta-5-remember-auth',status:'ready',ledger_auth_binding:binding?'configured':'missing'};
   if(probe){
     if(!binding)result.ledger_auth_service='missing';
     else {
@@ -346,7 +348,7 @@ async function ntMcp(req,env){
     }
     return json({jsonrpc:'2.0',id,error:{code:-32601,message:'未知 MCP 方法。'}});
   }catch(error){
-    return json({jsonrpc:'2.0',id,error:{code:-32000,message:error.status?error.message:'网易云 MCP 暂时无法完成请求。'}});
+    return json({jsonrpc:'2.0',id,error:{code:-32000,message:error.status?error.message:'网易云 MCP 暂时无法完成请求。',...(error.kind==='netease_auth_expired'?{data:{kind:error.kind}}:{})}});
   }
 }
 
