@@ -10100,9 +10100,10 @@ async function ntRoomChatStart(){
     let data;
     try{data=await mcpRpc(connection,'ledger/room_chat',{action:'start',code,inviter});}
     catch(error){
-      if(!/SDK_(?:ENTER|ROOM_EXIT)_415\b/.test(String(error?.message||'')))throw error;
+      const ticketRejected=/SDK_TICKET_415\b/.test(String(error?.message||''));
+      if(!ticketRejected&&!/SDK_(?:ENTER|ROOM_EXIT)_415\b/.test(String(error?.message||'')))throw error;
       if(epoch!==ntRoomChatEpoch||document.hidden||deviceLocked||connection!==mcpBeta||!ntRoomChatUnlocked())return;
-      ntRoomChatUpdate('云信进房返回 415，等待 20 秒后重试一次…');
+      ntRoomChatUpdate((ticketRejected?'云信入场凭证申请返回 415':'云信进房返回 415')+'，等待 20 秒后重新申请一次…');
       await new Promise(resolve=>setTimeout(resolve,20000));
       if(epoch!==ntRoomChatEpoch||document.hidden||deviceLocked||connection!==mcpBeta||connection.role!==role||!ntRoomChatUnlocked())return;
       data=await mcpRpc(connection,'ledger/room_chat',{action:'start',code,inviter});
@@ -10111,7 +10112,10 @@ async function ntRoomChatStart(){
     if(epoch!==ntRoomChatEpoch||!ntRoomChatUnlocked()||connection!==mcpBeta||connection.role!==role||deviceLocked){void mcpRpc(connection,'ledger/room_chat',{action:'stop',code,session:data.session}).catch(()=>{});return;}
     const s={connection,role,inviter,code,id:data.session,history:[],busy:false,abort:null};
     ntRoomChatSession=s;ntRoomChatNotice='已连接'+(data.revision==='room-chat-diagnostics-v3'?'（诊断版）':'（旧版桥接）')+'，等待你在网易云房间发文字。';ntRoomChatPaint();void ntRoomChatPoll(s);
-  }catch(error){if(epoch===ntRoomChatEpoch)ntRoomChatUpdate(mcpSafeError(error,connection));}
+  }catch(error){if(epoch===ntRoomChatEpoch){
+    const message=mcpSafeError(error,connection);
+    ntRoomChatUpdate(/SDK_TICKET_415\b/.test(String(error?.message||''))?message+' 云信仍拒绝发放聊天室入场凭证。请结束当前一起听、重新发出邀请并让 Char 接受后再试；不要连续重复点击。':message);
+  }}
   finally{if(epoch===ntRoomChatEpoch){ntRoomChatStarting=false;ntRoomChatPaint();}}
 }
 async function ntRoomChatPoll(s){
