@@ -498,6 +498,9 @@ dialog.card-delete-confirm::backdrop{background:#0006}
 .private-settings-page .chat-display-settings{gap:0}
 .chat-display-settings .chat-bubble-limit{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:8px 0}.chat-bubble-limit input{width:68px;margin:0}
 .quick-model-heading{margin:15px 0 3px;color:var(--gold)}
+#ntBetaOrbPanel{margin-top:12px;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--field)}
+#ntBetaOrbPanel[hidden]{display:none!important}#ntBetaOrbPanel h3{margin:0;color:var(--gold)}#ntBetaOrbRoomStatus,#ntBetaOrbActionStatus{margin:4px 0;overflow-wrap:anywhere}#ntBetaOrbActionStatus:empty{display:none}
+.nt-orb-controls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:8px}.nt-orb-controls button{min-width:0;min-height:40px;padding:6px 3px;line-height:1.35;white-space:normal}
 .amount-control{display:flex;align-items:flex-end;gap:6px;min-width:0}.amount-control label{flex:1;min-width:0}.amount-control button{margin-bottom:10px;white-space:nowrap;color:var(--gold)}
 #calculator{width:min(330px,calc(100vw - 24px))}#calculator h2{margin-bottom:10px}
 .calculator-result{display:block;padding:8px 10px;margin:0 0 10px;border-radius:8px;border:1px solid var(--line);background:var(--field);color:var(--gold);overflow-wrap:anywhere}
@@ -7588,6 +7591,7 @@ function openHomeOrb(){
   const panel=$('orbQuickDialog'),canGoBack=$('dialog').open||page!=='home';
   const html='<h2>快捷导航</h2><div class="row"><button type="button" class="primary" data-action="orbHome">回到主页</button>'+(canGoBack?'<button type="button" data-action="orbBack">← 返回上一级</button>':'')+'<button type="button" data-action="orbCancel">取消</button></div>'+
     (state.skin==='astral'?'<div class="astral-orb-scheme"><label class="astral-orb-manual"><input type="checkbox" id="astralSchemeManual" '+(astralManualScheme?'checked':'')+'>手动切换</label><label class="mode-toggle"><small aria-hidden="true">日间</small><input type="checkbox" id="astralNightSwitch" role="switch" aria-label="星穹秘典夜间模式" '+(astralSkinScheme()==='dark'?'checked':'')+' '+(astralManualScheme?'':'disabled')+'><span aria-hidden="true"></span><small aria-hidden="true">夜间</small></label></div>':'')+
+    ntBetaOrbMarkup()+
     '<h3 class="quick-model-heading">快速更换 API 预设</h3><p class="muted">'+(c?'应用于 '+esc(displayName(c)):'应用于全局默认预设')+'</p>'+
     (options?'<form id="quickProfileForm" data-contact="'+esc(c?.id||'')+'"><label>API 预设<select name="profile"><option value="">'+(c?'跟随全局预设':'未选择预设')+'</option>'+options+'</select></label><label>预设模型<select name="quickModel" disabled></select></label><p class="muted" role="status" aria-live="polite"></p><div class="row"><button type="button" data-load-quick-models>读取模型</button><button class="primary">应用预设</button></div></form>':'<p class="muted">还没有已保存的 API 预设。</p>');
   panel.innerHTML=html;
@@ -7598,6 +7602,7 @@ function openHomeOrb(){
     form.querySelector('[data-load-quick-models]').addEventListener('click',()=>loadQuickProfileModels(form));
   }
   panel.showModal();
+  ntBetaPaintOrb();
 }
 function quickProfile(form){
   const id=form.elements.profile.value||(form.dataset.contact?state.profile:'');
@@ -10175,8 +10180,35 @@ function ntBetaChatPermission(input){
   if(!ntBetaChatEligible(activeContact)||!mcpBeta.tools.some(t=>t.name===input.value)){input.checked=false;return;}
   const c=mcpBeta;c.allowed=c.allowed.filter(n=>n!==input.value);if(input.checked)c.allowed.push(input.value);void ntRememberPersist(c);toast('音乐工具权限已保存。');
 }
+function ntBetaOrbMarkup(){
+  const buttons=[['status','刷新曲目'],['pause','暂停'],['resume','继续'],['next','下一首'],['sync','保持同步'],['leave','退出一起听']];
+  return '<section id="ntBetaOrbPanel" hidden><div class="row between"><h3>♫ 网易云 · 一起听</h3><span class="muted">已连接</span></div><p id="ntBetaOrbRoomStatus" class="muted" role="status" aria-live="polite"></p><div class="nt-orb-controls">'+buttons.map(([action,label])=>'<button type="button" data-nt-orb="'+action+'" onclick="ntBetaOrbMusic(this.dataset.ntOrb)">'+label+'</button>').join('')+'</div><p id="ntBetaOrbActionStatus" class="muted" role="status" aria-live="polite"></p></section>';
+}
+function ntBetaPaintOrb(){
+  const box=$('ntBetaOrbPanel');if(!box)return;
+  const connected=ntBetaConnected()&&!deviceLocked;
+  box.hidden=!connected;
+  if(!connected){$('ntBetaOrbActionStatus').textContent='';return;}
+  $('ntBetaOrbRoomStatus').textContent=ntBetaRoomText(ntBetaRoomState);
+  const tools=mcpBeta.tools||[],available=name=>tools.some(t=>t.name===name);
+  for(const button of box.querySelectorAll('[data-nt-orb]')){
+    const action=button.dataset.ntOrb;
+    if(action==='sync')button.textContent=ntBetaSync?'停止同步':'保持同步';
+    button.disabled=!!mcpBeta.chatMusicBusy||(action==='status'?!available('together_status'):action==='leave'?!available('together_leave'):action==='sync'?(!ntBetaSync&&!available('together_status')):!available('together_control'));
+  }
+}
+async function ntBetaOrbMusic(action){
+  if(!$('orbQuickDialog').open||!ntBetaConnected()||deviceLocked){ntBetaPaintOrb();return;}
+  if(action==='sync'){ntBetaToggleSync();ntBetaPaintOrb();return;}
+  if(!['status','pause','resume','next','leave'].includes(action))return;
+  const connection=mcpBeta;if(connection.chatMusicBusy)return;
+  connection.chatMusicBusy=true;$('ntBetaOrbActionStatus').textContent='';ntBetaPaintOrb();
+  try{await ntBetaRoomAction({dataset:{}},action);}
+  finally{connection.chatMusicBusy=false;ntBetaPaintChat();}
+}
 function ntBetaPaintChat(){
   const box=$('ntBetaChatMenu');if(box)box.innerHTML=ntBetaChatMenu(activeContact);
+  ntBetaPaintOrb();
 }
 async function ntBetaChatMusic(action){
   const role=activeContact;
@@ -10226,7 +10258,11 @@ async function ntBetaConnect(form){
   }catch(error){if(form.isConnected)status.textContent=mcpSafeError(error,connection);}
   finally{delete form.dataset.busy;}
 }
-function ntBetaShow(message){const status=$('ntBetaActionStatus');if(status)status.textContent=message;else toast(message);}
+function ntBetaShow(message){
+  const orb=$('ntBetaOrbActionStatus');
+  if($('orbQuickDialog').open&&orb&&!$('ntBetaOrbPanel').hidden){orb.textContent=message;return;}
+  const status=$('ntBetaActionStatus');if(status)status.textContent=message;else toast(message);
+}
 async function ntBetaCall(name,args={},ask=false){
   if(!ntBetaConnected()||deviceLocked)throw Error('请先连接网易云 MCP。');
   const c=mcpBeta;
@@ -10241,6 +10277,7 @@ async function ntBetaCall(name,args={},ask=false){
 function ntBetaSetRoom(result){
   ntBetaRoomState=result;
   for(const id of ['ntBetaRoomStatus','ntBetaChatRoomStatus']){const status=$(id);if(status)status.textContent=ntBetaRoomText(result);}
+  ntBetaPaintOrb();
 }
 async function ntBetaRefresh(){const result=await ntBetaCall('together_status');if(result)ntBetaSetRoom(result);return result;}
 async function ntBetaJoin(form){
@@ -10724,6 +10761,7 @@ function render(){
   if(ntRememberSeen&&ntRememberSeen!==ntBetaLedgerToken()){ntRememberEpoch++;ntRememberChecked=false;ntRememberStored=false;ntRememberText='在线登录已变化，需重新验证授权。';ntRememberSeen='';ntRememberRoleOverride=false;}
   if(mcpBeta?.provider==='netease'&&mcpBeta.ledgerToken!==ntBetaLedgerToken()){ntBetaQrStop();ntBetaStopSync();mcpBetaSerial++;mcpBeta=null;ntBetaSelectedRole='';ntBetaVerifiedLedger='';}
   if(ntBetaQrSession&&!ntBetaQrIsCurrent(ntBetaQrSession))ntBetaQrStop('已结束扫码，请重新生成。');
+  ntBetaPaintOrb();
   document.body.dataset.nativeSelection=['home','chat'].includes(page)?'off':'on';
   const fullChat=page==='chat'&&!!contact(activeContact)&&!deviceLocked;
   document.body.classList.toggle('full-chat',fullChat);
