@@ -10097,11 +10097,20 @@ async function ntRoomChatStart(){
   ntRoomChatStarting=true;const epoch=++ntRoomChatEpoch,code=ntRoomChatCode;
   ntRoomChatNotice='正在连接独立实时消息桥…';ntRoomChatPaint();
   try{
-    const data=await mcpRpc(connection,'ledger/room_chat',{action:'start',code,inviter});
+    let data;
+    try{data=await mcpRpc(connection,'ledger/room_chat',{action:'start',code,inviter});}
+    catch(error){
+      if(!/SDK_(?:ENTER|ROOM_EXIT)_415\b/.test(String(error?.message||'')))throw error;
+      if(epoch!==ntRoomChatEpoch||document.hidden||deviceLocked||connection!==mcpBeta||!ntRoomChatUnlocked())return;
+      ntRoomChatUpdate('云信进房返回 415，等待 20 秒后重试一次…');
+      await new Promise(resolve=>setTimeout(resolve,20000));
+      if(epoch!==ntRoomChatEpoch||document.hidden||deviceLocked||connection!==mcpBeta||connection.role!==role||!ntRoomChatUnlocked())return;
+      data=await mcpRpc(connection,'ledger/room_chat',{action:'start',code,inviter});
+    }
     if(!data?.connected||typeof data.session!=='string')throw Error('消息桥没有确认连接。');
     if(epoch!==ntRoomChatEpoch||!ntRoomChatUnlocked()||connection!==mcpBeta||connection.role!==role||deviceLocked){void mcpRpc(connection,'ledger/room_chat',{action:'stop',code,session:data.session}).catch(()=>{});return;}
     const s={connection,role,inviter,code,id:data.session,history:[],busy:false,abort:null};
-    ntRoomChatSession=s;ntRoomChatNotice='已连接，等待你在网易云房间发文字。';ntRoomChatPaint();void ntRoomChatPoll(s);
+    ntRoomChatSession=s;ntRoomChatNotice='已连接'+(data.revision==='room-chat-diagnostics-v3'?'（诊断版）':'（旧版桥接）')+'，等待你在网易云房间发文字。';ntRoomChatPaint();void ntRoomChatPoll(s);
   }catch(error){if(epoch===ntRoomChatEpoch)ntRoomChatUpdate(mcpSafeError(error,connection));}
   finally{if(epoch===ntRoomChatEpoch){ntRoomChatStarting=false;ntRoomChatPaint();}}
 }

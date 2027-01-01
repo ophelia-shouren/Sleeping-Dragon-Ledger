@@ -14,12 +14,15 @@ function authorized(header){
   const a=Buffer.from(header||''),b=Buffer.from('Bearer '+secret);
   return secret.length>=32&&a.length===b.length&&timingSafeEqual(a,b);
 }
-function cleanup(s){
+function cleanup(s,reason='TRANSPORT_CLOSED'){
+  if(s.closing)return;s.closing=true;
   if(active===s)active=null;
   s.connected=false;
-  for(const pending of s.waiters.values()){clearTimeout(pending.timer);pending.reject(fail('TRANSPORT_CLOSED',503));}
+  for(const pending of s.waiters.values()){clearTimeout(pending.timer);pending.reject(fail(reason,503));}
   s.waiters.clear();
-  s.proc?.kill('SIGKILL');
+  // Let the SDK actually leave the chatroom before killing its isolated process.
+  if(s.proc?.stdin.writable){try{s.proc.stdin.write(JSON.stringify({op:'disconnect',rid:randomUUID()})+'\n',()=>{});}catch{}}
+  const kill=setTimeout(()=>{if(s.proc?.exitCode===null)s.proc.kill('SIGKILL');},1200);kill.unref();
   s.events.length=0;s.seen.clear();
 }
 function rawText(value){
@@ -43,6 +46,18 @@ function receive(s,msg){
   if(s.events.length>=12){s.overflow=true;return;}
   s.seen.add(id);if(s.seen.size>512)s.seen.delete(s.seen.values().next().value);
   s.events.push({id,text,time});
+}
+function safeSdkError(ev){
+  const message=String(ev?.message||'');
+  // Only return whitelisted stages and numeric SDK codes, never raw credentials or text.
+  for(const [pattern,prefix] of [
+    [/^chatroom enter failed code=(\d{1,6})$/,'SDK_ENTER_'],
+    [/^IM login failed code=(\d{1,6})$/,'SDK_LOGIN_'],
+    [/^room ticket failed code=(\d{1,6})$/,'SDK_TICKET_'],
+    [/^ticket process exited code=(\d{1,6})$/,'SDK_TICKET_EXIT_']
+  ]){const m=message.match(pattern);if(m)return prefix+m[1];}
+  const known={'chatroom enter timed out':'SDK_ENTER_TIMEOUT','room ticket timed out':'SDK_TICKET_TIMEOUT','chatroom enter rejected locally':'SDK_ENTER_LOCAL_REJECT','send rejected locally':'SDK_SEND_LOCAL_REJECT','NIM chatroom init failed':'SDK_ROOM_INIT_FAILED','IM client init failed':'SDK_IM_INIT_FAILED','not connected':'SDK_NOT_CONNECTED'};
+  return known[message]||(ev?.op==='send'?'SDK_SEND_EXCEPTION':'SDK_CONNECT_EXCEPTION');
 }
 function command(s,op,args={},timeout=20000){
   if(active!==s||!s.proc||!s.proc.stdin.writable)return Promise.reject(fail('TRANSPORT_CLOSED',503));
@@ -71,10 +86,10 @@ async function start(p){
         if(ev.ev==='ready'){clearTimeout(timer);resolve();return;}
         if(ev.ev==='fatal'){clearTimeout(timer);reject(fail('SDK_UNAVAILABLE',503));return;}
         if(ev.ev==='message'){receive(s,ev.msg);return;}
-        if(ev.ev==='exit'||(ev.ev==='link'&&Number(ev.condition)===2)){cleanup(s);return;}
+        if(ev.ev==='exit'||(ev.ev==='link'&&Number(ev.condition)===2)){const reason=ev.ev==='exit'&&Number.isInteger(ev.reason)&&ev.reason>=0&&ev.reason<1000000?'SDK_ROOM_EXIT_'+ev.reason:'SDK_LINK_LOST';cleanup(s,reason);return;}
         const pending=s.waiters.get(ev.rid);if(!pending)return;
         s.waiters.delete(ev.rid);clearTimeout(pending.timer);
-        if(ev.ev==='error')pending.reject(fail('SDK_OPERATION_FAILED',502));
+        if(ev.ev==='error')pending.reject(fail(safeSdkError(ev),502));
         else pending.resolve(ev);
       });
     });
@@ -82,7 +97,7 @@ async function start(p){
     const connected=await command(s,'connect',{chatRoomId:p.chatRoom,accId:p.nim.id,token:p.nim.token,profile:{nick:String(p.account.nickname||'').slice(0,100),avatar:typeof p.account.avatar==='string'?p.account.avatar.slice(0,2048):''}},35000);
     if(connected.ev!=='connected'||active!==s)throw fail('ROOM_NOT_CONNECTED',502);
     s.connected=true;s.started=Date.now();s.last=Date.now();
-    return {session:s.id,connected:true,revision:'room-chat-profile-v2'};
+    return {session:s.id,connected:true,revision:'room-chat-diagnostics-v3'};
   }catch(e){cleanup(s);throw e;}
 }
 function lookup(p){
@@ -117,7 +132,7 @@ async function handle(p){
   try{
     const id=randomUUID(),msg=buildRoomText(s,p.text,id);
     const result=await command(s,'send',{msg});
-    if(result.ev!=='sent'||Number(result.code)!==200)throw fail('DELIVERY_UNCONFIRMED',502);
+    if(result.ev!=='sent'||Number(result.code)!==200)throw fail(Number.isInteger(result.code)&&result.code>=0&&result.code<1000000?'SDK_SEND_'+result.code:'DELIVERY_UNCONFIRMED',502);
     return {accepted:true,clientMessageId:id,event:p.event};
   }catch(e){cleanup(s);throw e;}
   finally{s.busy=false;}

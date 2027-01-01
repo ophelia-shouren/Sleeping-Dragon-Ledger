@@ -57,7 +57,10 @@ function runtime() {
     if (Number(room_) === roomNumber) emit({ ev: "message", msg });
   });
   room.on("exit", (room_, ...rest) => {
-    if (Number(room_) === roomNumber) emit({ ev: "exit", reason: rest.map(Number).find((n) => !Number.isNaN(n)) ?? null });
+    if (Number(room_) !== roomNumber) return;
+    const reason=rest.map(Number).find((n)=>Number.isFinite(n))??null;
+    if(pendingEnter){const pending=pendingEnter;pendingEnter=null;pending.reject(new Error(reason!==null?'chatroom enter failed code='+reason:'chatroom enter rejected locally'));return;}
+    emit({ev:'exit',reason});
   });
   room.on("linkCondition", (room_, condition) => {
     if (Number(room_) === roomNumber) emit({ ev: "link", condition: Number(condition) });
@@ -101,7 +104,7 @@ async function connect(cmd) {
   if (cmd.profile?.nick) values.nick = cmd.profile.nick;
   if (cmd.profile?.avatar) values.avatar = cmd.profile.avatar;
   const entered = new Promise((resolve, reject) => { pendingEnter = { resolve, reject }; });
-  if (!room.enter(number, ticket, { values_: values }, "")) throw new Error("chatroom enter rejected locally");
+  if (!room.enter(number, ticket, { values_: values }, "")) { pendingEnter=null;throw new Error("chatroom enter rejected locally"); }
   let timer;
   await Promise.race([entered, new Promise((_, reject) => {
     timer = setTimeout(() => reject(new Error("chatroom enter timed out")), ENTER_TIMEOUT_MS);
