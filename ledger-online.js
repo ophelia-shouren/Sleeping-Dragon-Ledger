@@ -468,6 +468,32 @@ const ledgerOnline = (() => {
       showLogin();
     }catch(error){if(active(serial)){status(error.message);const retry=document.createElement('button');retry.type='button';retry.textContent='重试';retry.onclick=open;el('onlineStatus').append(retry);}}
   }
+
+  // Music beta uses the same established online account flow. Once the profile
+  // is verified, close only the current login dialog and return to its caller.
+  async function openForMcp(onReady){
+    if(typeof onReady!=='function')return;
+    const panel=el('dialog');let completed=false;
+    const cancel=()=>{
+      if(completed)return;completed=true;
+      if(pendingOnlineAction===finish)pendingOnlineAction=null;
+      panel.removeEventListener('close',cancel);onReady(false);
+    };
+    const finish=()=>{
+      if(completed)return;completed=true;
+      panel.removeEventListener('close',cancel);
+      if(pendingOnlineAction===finish)pendingOnlineAction=null;
+      if(panel.open)panel.close();
+      onReady(true);
+    };
+    pendingOnlineAction=finish;
+    panel.addEventListener('close',cancel,{once:true});
+    try{
+      if(localStorage.getItem(sessionKey))await activate();
+      else await open();
+    }catch(error){cancel();throw error;}
+  }
+
   async function editOnlineUser(cached=null){
     const serial=screen('在线 User 人设','<p class="muted">正在读取独立人设…</p>'+end,rooms);
     try{
@@ -2173,7 +2199,7 @@ const ledgerOnline = (() => {
       if(active(serial))members(current);
     });
   }
-  return {directory,open,pinAccount,pinnedRoom,openPinned,inviteFromUrl,shareArchive,syncVision,forwardExternal,kindroid:data=>request('kindroid-send',data)};
+  return {directory,open,openForMcp,pinAccount,pinnedRoom,openPinned,inviteFromUrl,shareArchive,syncVision,forwardExternal,kindroid:data=>request('kindroid-send',data)};
 })();
 
 

@@ -79,7 +79,7 @@ function applyLedgerTextScale(value){
 let ledgerTextScale=100;
 try{ledgerTextScale=applyLedgerTextScale(localStorage.getItem(ledgerTextScaleKey));}catch{}
 </script>
-<script defer id="ledgerOnlineScript" src="./ledger-online.js?v=markdown-display-20261230"></script>
+<script defer id="ledgerOnlineScript" src="./ledger-online.js?v=netease-mcp-login-20270102"></script>
 <script defer src="./native-selection-guard.js?v=20261118"></script>
 <link rel="stylesheet" href="./ledger-suggestions.css?v=select-20261120" media="print" onload="this.media='all'">
 <script defer src="./ledger-suggestions.js?v=select-20261120"></script>
@@ -9723,7 +9723,7 @@ function downloadArchiveRecovery(){
 
 const ntBetaEndpoint='https://sleeping-dragon-netease-mcp.yearnwingwings.workers.dev/ledger-api/netease-mcp';
 let ntBetaTimer=0,ntBetaSync=false,ntBetaPollBusy=false,ntBetaRoomState=null;
-function ntBetaConnected(){return mcpBetaActive()&&mcpBeta?.provider==='netease'&&!mcpBeta.expired;}
+function ntBetaConnected(){return mcpBetaActive()&&mcpBeta?.provider==='netease'&&!mcpBeta.expired&&mcpBeta.ledgerToken===ntBetaLedgerToken();}
 function ntBetaStopSync(){clearTimeout(ntBetaTimer);ntBetaTimer=0;ntBetaSync=false;ntBetaRoomState=null;}
 function ntBetaCredentials(raw){
   const jar=Object.fromEntries(raw.split(';').map(v=>{const i=v.indexOf('=');return i<0?['','']:[v.slice(0,i).trim(),v.slice(i+1).trim()]}));
@@ -9822,8 +9822,55 @@ async function ntBetaQrPoll(s){
     s.ticket='';s.matrix=null;s.message='已授权，正在验证账号及连接 MCP…';ntBetaQrPaint();
     const connection=await ntBetaConnectCredential(data.credential,s.login,()=>ntBetaQrIsCurrent(s));if(!connection)return;
     if(connection.account.id!==data.account.id)throw Error('扫码账号验证不一致，请重新登录。');
-    ntBetaStopSync();mcpBeta=connection;ntBetaQrStop('扫码登录成功。');render();toast('网易云 MCP 已连接。');
+    ntBetaStopSync();mcpBeta=ntBetaApplyBinding(connection,ntBetaSelectedRole);ntBetaQrStop('扫码登录成功。');render();toast('网易云 MCP 已连接。');
   }catch(error){if(ntBetaQrIsCurrent(s)){ntBetaQrStop(mcpSafeError(error,{ledgerToken:s.login}));ntBetaQrPaint();}}
+}
+
+
+let ntBetaSelectedRole='',ntBetaVerifiedLedger='';
+function ntBetaLedgerToken(){return localStorage.getItem('sleeping-dragon-online-session-v1')||'';}
+function ntBetaLedgerMarkup(){
+  const token=ntBetaLedgerToken(),logged=/^[a-f0-9]{64}$/.test(token),username=localStorage.getItem('sleeping-dragon-online-account-name')||'';
+  return '<div class="panel" id="ntBetaLedgerAccess"><div class="row between"><div><h3>眠龙在线账号</h3><p class="muted" role="status">'+(logged?(ntBetaVerifiedLedger===token?'已验证在线账号':'已有登录凭证，连接时验证')+(username?' · '+esc(username):''):'尚未登录，请先登录在线聊天账号。')+'</p></div><button type="button" class="'+(logged?'':'primary')+'" onclick="ntBetaOpenLedgerLogin()">'+(logged?'验证在线账号':'登录 / 注册')+'</button></div></div>';
+}
+async function ntBetaOpenLedgerLogin(){
+  if(!mcpBetaActive()||deviceLocked)return;
+  if(typeof ledgerOnline==='undefined'||typeof ledgerOnline.openForMcp!=='function'){toast('在线账号模块尚未加载，请刷新后重试。');return;}
+  ntBetaQrStop();mcpBetaSerial++;ntBetaQrPaint();
+  try{
+    await ledgerOnline.openForMcp(verified=>{
+      ntBetaVerifiedLedger=verified?ntBetaLedgerToken():'';
+      if(page==='backup'&&mcpBetaActive()&&!deviceLocked){render();requestAnimationFrame(()=>$('ntBetaLedgerAccess')?.scrollIntoView({block:'center'}));if(verified)toast('眠龙在线账号已验证，可以连接网易云。');}
+    });
+  }catch(error){toast(mcpSafeError(error));}
+}
+function ntBetaRoleEligible(id){const c=contact(id);return !!c&&c.provider!=='kindroid'&&localConfig(c).mode==='ai';}
+function ntBetaApplyBinding(connection,id){
+  connection.role=ntBetaRoleEligible(id)?id:'';
+  connection.allowed=connection.role?connection.tools.filter(t=>/^[A-Za-z0-9_-]{1,64}$/.test(t.name)).map(t=>t.name):[];
+  return connection;
+}
+const ntBetaToolLabels={netease_account:'查看已授权账号',search_song:'搜索歌曲',together_accept:'接受一起听邀请',together_status:'查看播放状态',together_control:'暂停 / 继续 / 切歌',together_queue_next:'添加到下一首',together_leave:'离开一起听'};
+function ntBetaRoleMarkup(connected){
+  const roles=state.contacts.filter(c=>ntBetaRoleEligible(c.id)),selected=connected?mcpBeta.role:ntBetaSelectedRole,role=ntBetaRoleEligible(selected)?selected:'';
+  const options=roles.map(c=>'<option value="'+esc(c.id)+'" '+(role===c.id?'selected':'')+'>'+esc(displayName(c))+'</option>').join('');
+  const permissions=connected&&role?'<details><summary>音乐工具权限</summary><div style="max-height:240px;overflow:auto">'+mcpBeta.tools.map(t=>'<label class="world-scope-choice"><input type="checkbox" name="allowed" value="'+esc(t.name)+'" '+(mcpBeta.allowed.includes(t.name)?'checked':'')+'>'+esc(ntBetaToolLabels[t.name]||t.name)+'</label>').join('')+'</div></details>':'';
+  return '<form id="ntBetaRoleForm" class="fields panel"><h3>绑定 Char</h3><label>选择私聊角色<select name="role"><option value="">不绑定角色</option>'+options+'</select></label>'+
+    '<p class="muted" role="status">'+(role?(connected?'当前已绑定：':'已选择，连接网易云后生效：')+esc(displayName(contact(role))):'尚未绑定。'+(!roles.length?'暂无可用的 AI 私聊角色。':''))+'</p>'+
+    '<p class="muted">仅绑定的普通 AI 私聊角色可申请调用音乐工具。首次绑定启用默认音乐工具，每次实际调用仍需你确认。字卡及 Kindroid 角色暂不支持。</p>'+permissions+'<button type="submit" '+(!roles.length&&!selected?'disabled':'')+'>保存角色绑定</button></form>';
+}
+function ntBetaSaveRole(form){
+  if(!mcpBetaActive()||deviceLocked)return;
+  const data=new FormData(form),role=String(data.get('role')||'');
+  if(role&&!ntBetaRoleEligible(role)){toast('该角色当前不支持网易云 MCP。');return;}
+  const connected=ntBetaConnected(),old=connected?mcpBeta.role:ntBetaSelectedRole;
+  if(role!==old&&role&&!confirm('将此网易云授权绑定到「'+displayName(contact(role))+'」？仅该角色可以申请音乐工具调用，实际操作仍会询问确认。'))return;
+  ntBetaSelectedRole=role;
+  if(connected){
+    if(mcpBeta.role!==role||!role)ntBetaApplyBinding(mcpBeta,role);
+    else mcpBeta.allowed=data.getAll('allowed').filter(name=>mcpBeta.tools.some(t=>t.name===name)).slice(0,30);
+  }
+  render();toast(role?(connected?'已绑定 '+displayName(contact(role)):'已选择 '+displayName(contact(role))+'，连接后生效。'):'已解除角色绑定。');
 }
 
 function ntBetaRoomText(result){
@@ -9838,12 +9885,13 @@ function ntBetaSettings(){
   const connected=ntBetaConnected();
   return '<section class="panel"><div class="row between"><h2>网易云 · 一起听</h2><span class="muted">'+(connected?'已连接':'内测')+'</span></div>'+
     '<p class="muted">使用眠龙专用 Cloudflare MCP 服务。请为 Char 准备独立的网易云账号，并用自己的账号在网易云 App 发出一起听邀请。音乐仅由网易云官方 App 播放。</p>'+
+    ntBetaLedgerMarkup()+ntBetaRoleMarkup(connected)+
     '<div class="row" role="group" aria-label="网易云登录方式"><button type="button" class="'+(ntBetaLoginMode==='qr'?'primary':'')+'" aria-pressed="'+(ntBetaLoginMode==='qr')+'" onclick="ntBetaSwitchLogin(\'qr\')">扫码登录</button><button type="button" class="'+(ntBetaLoginMode==='cookie'?'primary':'')+'" aria-pressed="'+(ntBetaLoginMode==='cookie')+'" onclick="ntBetaSwitchLogin(\'cookie\')">Cookie 登录</button></div>'+
     (connected?'<p class="muted">已验证 Char 账号 · '+esc(mcpBeta.account?.nickname||mcpBeta.account?.id||'已登录')+'</p>':'')+
     (ntBetaLoginMode==='qr'?'<div id="ntBetaQrBody">'+ntBetaQrMarkup()+'</div>':
     '<form id="ntBetaConnectForm" class="fields"><label>Char 网易云授权 Cookie（MUSIC_U；__csrf）<input type="password" name="cookie" placeholder="仅本次页面有效" required autocomplete="off" spellcheck="false"></label><button class="primary">验证账号并连接</button><p id="ntBetaConnectStatus" class="muted" role="status">请先登录眠龙在线聊天。授权内容不会写入本机备份或聊天记录。</p></form>')+
     (connected?'<div class="panel"><h3>房间与播放</h3><p id="ntBetaRoomStatus" role="status" class="muted">'+esc(ntBetaRoomText(ntBetaRoomState))+'</p><form id="ntBetaJoinForm" class="fields"><label>你的网易云数字 ID<input name="inviter" inputmode="numeric" pattern="[0-9]{1,20}" required value="'+esc(mcpBeta.inviter||'')+'" placeholder="向 Char 发邀请的账号"></label><label>房间 ID（可选）<input name="room" maxlength="100" placeholder="留空读取你最新的邀请"></label><button class="primary">接受邀请</button></form><form id="ntBetaRoomForm"><div class="row"><button name="action" value="status">刷新当前曲目</button><button name="action" value="pause">暂停</button><button name="action" value="resume">继续</button><button name="action" value="next">下一首</button><button name="action" value="leave">退出一起听</button></div><div class="row"><button type="button" id="ntBetaSyncButton" onclick="ntBetaToggleSync()">'+(ntBetaSync?'停止同步':'开始保持同步')+'</button><button type="button" onclick="mcpBetaDisconnect()">断开授权</button></div><p class="muted">保持同步只在眠龙处于前台时运行，退出页面或后台可能导致网易云房间失活。退出一起听与断开授权是不同操作。</p></form></div>'+
-      '<form id="ntBetaSearchForm" class="fields"><h3>搜索歌曲</h3><label>歌曲或歌手<input name="query" required maxlength="100" placeholder="输入歌曲名称"></label><button class="primary">搜索</button><div id="ntBetaSearchResults" role="status"></div></form><form id="ntBetaQueueForm" class="fields"><label>歌曲 ID<input name="song" inputmode="numeric" pattern="[0-9]{1,20}" required></label><button>添加到下一首</button></form><p id="ntBetaActionStatus" role="status" class="muted"></p><p class="muted">若要让 Char 在聊天中选歌、查看状态或控制播放，请在下方 MCP 角色调用权限中选择角色及对应工具。</p>':'')+'</section>';
+      '<form id="ntBetaSearchForm" class="fields"><h3>搜索歌曲</h3><label>歌曲或歌手<input name="query" required maxlength="100" placeholder="输入歌曲名称"></label><button class="primary">搜索</button><div id="ntBetaSearchResults" role="status"></div></form><form id="ntBetaQueueForm" class="fields"><label>歌曲 ID<input name="song" inputmode="numeric" pattern="[0-9]{1,20}" required></label><button>添加到下一首</button></form><p id="ntBetaActionStatus" role="status" class="muted"></p><p class="muted">若要让 Char 在聊天中选歌、查看状态或控制播放，请在上方「绑定 Char」中选择角色及对应工具。</p>':'')+'</section>';
 }
 async function ntBetaConnect(form){
   if(!mcpBetaActive()||form.dataset.busy)return;
@@ -9861,7 +9909,7 @@ async function ntBetaConnect(form){
     if(!result?.structuredContent?.id)throw Error('未能确认网易云账号身份。');
     connection.account=result.structuredContent;
     if(serial!==mcpBetaSerial||!mcpBetaActive()||deviceLocked)return;
-    ntBetaStopSync();mcpBeta=connection;
+    ntBetaStopSync();mcpBeta=ntBetaApplyBinding(connection,ntBetaSelectedRole);
     form.elements.cookie.value='';render();toast('网易云 MCP 已连接。');
   }catch(error){if(form.isConnected)status.textContent=mcpSafeError(error,connection);}
   finally{delete form.dataset.busy;}
@@ -10053,11 +10101,11 @@ function mcpBetaSettings(){
   const roles=state.contacts.filter(c=>c.provider!=='kindroid');
   return '<section class="panel"><h2>MCP 远程连接 · 内测</h2><p class="muted">连接你有权使用的 HTTPS Streamable HTTP MCP 服务。自定义远程服务使用浏览器跨域直连；网易云专用连接使用眠龙后端。令牌与连接在页面刷新后清除，不进入备份。每次工具执行前都会询问确认。</p>'+
     '<form id="mcpBetaConnect" class="fields"><label>远程 MCP 地址<input type="url" name="url" placeholder="https://example.com/mcp" required autocomplete="off" value="'+esc(mcpBeta?.provider==='netease'?'':mcpBeta?.url||'')+'"></label><label>Bearer Token（可选）<input type="password" name="token" placeholder="令牌不会保存" autocomplete="off" spellcheck="false"></label><button class="primary">连接并读取工具</button><button type="button" onclick="mcpBetaDisconnect()">断开连接</button><p id="mcpBetaConnectStatus" role="status" class="muted">'+(connected?'已连接 · '+tools.length+' 个工具':mcpBeta?.expired?'会话失效，请重新连接。':'尚未连接')+'</p></form>'+
-    (!connected?'':'<form id="mcpBetaPermissions" class="fields"><h3>角色调用权限</h3><label>允许使用 MCP 的私聊角色<select name="role"><option value="">不启用模型调用</option>'+roles.map(c=>'<option value="'+esc(c.id)+'" '+(mcpBeta.role===c.id?'selected':'')+'>'+esc(displayName(c))+'</option>').join('')+'</select></label><div style="max-height:240px;overflow:auto">'+tools.filter(t=>/^[A-Za-z0-9_-]{1,64}$/.test(t.name)).map(t=>'<label class="world-scope-choice"><input type="checkbox" name="allowed" value="'+esc(t.name)+'" '+(mcpBeta.allowed.includes(t.name)?'checked':'')+'>'+esc(t.name)+'</label>').join('')+'</div><button type="submit">保存本次权限</button><p class="muted">仅对所选角色的普通 AI 私聊生效；支持工具调用的模型才可使用。</p></form>'+
+    (!connected?'':(mcpBeta.provider==='netease'?'<p class="muted">网易云专用连接的角色绑定及工具权限请在上方设置。</p>':'<form id="mcpBetaPermissions" class="fields"><h3>角色调用权限</h3><label>允许使用 MCP 的私聊角色<select name="role"><option value="">不启用模型调用</option>'+roles.map(c=>'<option value="'+esc(c.id)+'" '+(mcpBeta.role===c.id?'selected':'')+'>'+esc(displayName(c))+'</option>').join('')+'</select></label><div style="max-height:240px;overflow:auto">'+tools.filter(t=>/^[A-Za-z0-9_-]{1,64}$/.test(t.name)).map(t=>'<label class="world-scope-choice"><input type="checkbox" name="allowed" value="'+esc(t.name)+'" '+(mcpBeta.allowed.includes(t.name)?'checked':'')+'>'+esc(t.name)+'</label>').join('')+'</div><button type="submit">保存本次权限</button><p class="muted">仅对所选角色的普通 AI 私聊生效；支持工具调用的模型才可使用。</p></form>')+
       '<form id="mcpBetaTest" class="fields"><h3>手动测试</h3><label>工具<select name="tool" required>'+tools.map(t=>'<option value="'+esc(t.name)+'">'+esc(t.name)+'</option>').join('')+'</select></label><label>工具参数（JSON）<textarea name="args" rows="3" spellcheck="false">{}</textarea></label><button class="primary" '+(!tools.length?'disabled':'')+'>确认并调用</button><pre id="mcpBetaResult" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto" role="status"></pre><details><summary>查看工具说明及参数</summary>'+tools.map(t=>'<details><summary>'+esc(t.name)+'</summary><p>'+esc(t.description)+'</p><pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(JSON.stringify(t.inputSchema,null,2))+'</pre></details>').join('')+'</details></form>')+'</section>';
 }
 function mcpBetaDisconnect(){
-  ntBetaQrStop();ntBetaStopSync();mcpBetaSerial++;mcpBeta=null;render();toast('MCP 已断开，本次令牌与角色授权已清除。');
+  ntBetaSelectedRole='';ntBetaQrStop();ntBetaStopSync();mcpBetaSerial++;mcpBeta=null;render();toast('MCP 已断开，本次令牌与角色授权已清除。');
 }
 async function connectMcpBeta(form){
   if(!mcpBetaActive()||form.dataset.busy)return;
@@ -10075,7 +10123,7 @@ async function connectMcpBeta(form){
   finally{delete form.dataset.busy;}
 }
 function saveMcpBetaPermissions(form){
-  if(!mcpBetaActive()||!mcpBeta||mcpBeta.expired)return;
+  if(!mcpBetaActive()||!mcpBeta||mcpBeta.expired||mcpBeta.provider==='netease')return;
   const data=new FormData(form),role=String(data.get('role')||'');
   mcpBeta.role=state.contacts.some(c=>c.id===role&&c.provider!=='kindroid')?role:'';
   mcpBeta.allowed=data.getAll('allowed').filter(n=>mcpBeta.tools.some(t=>t.name===n&&/^[A-Za-z0-9_-]{1,64}$/.test(n))).slice(0,30);
@@ -10096,12 +10144,14 @@ function mcpToolText(result){
   if(result?.structuredContent)values.push(JSON.stringify(result.structuredContent).slice(0,8000));
   return ((result?.isError?'工具报告失败：':'')+values.join('\n')).slice(0,12000)||'工具未返回文本。';
 }
-async function invokeMcpBeta(connection,name,args){
+async function invokeMcpBeta(connection,name,args,role){
   if(connection!==mcpBeta||!mcpBetaActive()||deviceLocked||connection.expired)throw Error('MCP 未连接或会话已失效。');
   if(!connection.tools.some(t=>t.name===name))throw Error('未发现此工具。');
+  if(role!==undefined&&(connection.role!==role||!connection.allowed.includes(name)||(connection.provider==='netease'&&!ntBetaRoleEligible(role))))throw Error('角色绑定或工具权限已变化。');
   const allowed=confirm('允许向 '+new URL(connection.url).origin+' 调用 MCP 工具？\n'+name+'\n参数：'+JSON.stringify(args,null,2)+'\n工具可能产生外部操作，请确认。');
   if(!allowed)return '用户拒绝此次调用，未执行。';
   if(connection!==mcpBeta||!mcpBetaActive()||deviceLocked)throw Error('MCP 已断开。');
+  if(role!==undefined&&(connection.role!==role||!connection.allowed.includes(name)||(connection.provider==='netease'&&!ntBetaRoleEligible(role))))throw Error('角色绑定或工具权限已变化。');
   const result=mcpToolText(await mcpRpc(connection,'tools/call',{name,arguments:args}));
   return connection.token?result.replaceAll(connection.token,'[已隐藏]'):result;
 }
@@ -10114,7 +10164,7 @@ async function testMcpBeta(form){
 }
 async function requestPrivateMcp(profile,body,reportApiError,onDelta,role,eligible=true){
   const connection=mcpBeta;
-  if(!eligible||!mcpBetaActive()||!connection||connection.expired||connection.role!==role||!connection.allowed.length)return requestChatReply(profile,body,reportApiError,onDelta);
+  if(!eligible||!mcpBetaActive()||!connection||connection.expired||connection.role!==role||!connection.allowed.length||(connection.provider==='netease'&&(!ntBetaConnected()||!ntBetaRoleEligible(role))))return requestChatReply(profile,body,reportApiError,onDelta);
   const tools=connection.tools.filter(t=>connection.allowed.includes(t.name)).map(t=>({type:'function',function:{name:t.name,description:t.description,parameters:t.inputSchema}}));
   if(!tools.length)return requestChatReply(profile,body,reportApiError,onDelta);
   const messages=[...body.messages];
@@ -10128,7 +10178,7 @@ async function requestPrivateMcp(profile,body,reportApiError,onDelta,role,eligib
     let result;
     try{
       if(!tools.some(t=>t.function.name===call.function?.name)||!connection.allowed.includes(call.function?.name))throw Error('未授权此工具。');
-      result=await invokeMcpBeta(connection,call.function.name,mcpArguments(call.function.arguments));
+      result=await invokeMcpBeta(connection,call.function.name,mcpArguments(call.function.arguments),role);
     }catch(error){result='工具未完成：'+mcpSafeError(error,connection);}
     messages.push({role:'tool',tool_call_id:call.id,content:result});
   }
@@ -10213,7 +10263,7 @@ async function submitMysteryEntry(form){
     if(bundle.id===mcpBetaId&&bundle.mcpBeta===true){
       const active=mcpBetaActive();
       if(commit({...state,mysteryActive:active?state.mysteryActive.filter(id=>id!==mcpBetaId):[...state.mysteryActive,mcpBetaId]})){
-        ntBetaQrStop();ntBetaStopSync();mcpBetaSerial++;mcpBeta=null;render();
+        ntBetaSelectedRole='';ntBetaVerifiedLedger='';ntBetaQrStop();ntBetaStopSync();mcpBetaSerial++;mcpBeta=null;render();
         $('mysteryEntryStatus').textContent=active?'已关闭 MCP 内测。':'MCP 内测已解锁，请在下方配置远程连接。';
       }
       return;
@@ -10334,6 +10384,7 @@ window.addEventListener('storage',event=>{
   }
 });
 function render(){
+  if(mcpBeta?.provider==='netease'&&mcpBeta.ledgerToken!==ntBetaLedgerToken()){ntBetaQrStop();ntBetaStopSync();mcpBetaSerial++;mcpBeta=null;ntBetaSelectedRole='';ntBetaVerifiedLedger='';}
   if(ntBetaQrSession&&!ntBetaQrIsCurrent(ntBetaQrSession))ntBetaQrStop('已结束扫码，请重新生成。');
   document.body.dataset.nativeSelection=['home','chat'].includes(page)?'off':'on';
   const fullChat=page==='chat'&&!!contact(activeContact)&&!deviceLocked;
@@ -11468,6 +11519,7 @@ document.addEventListener('submit',e=>{
     if(f.id==='mcpBetaConnect')void connectMcpBeta(f);
     if(f.id==='mcpBetaPermissions')saveMcpBetaPermissions(f);
     if(f.id==='mcpBetaTest')void testMcpBeta(f);
+    if(f.id==='ntBetaRoleForm')ntBetaSaveRole(f);
     if(f.id==='ntBetaConnectForm')void ntBetaConnect(f);
     if(f.id==='ntBetaJoinForm')void ntBetaJoin(f);
     if(f.id==='ntBetaRoomForm')void ntBetaRoomAction(f,e.submitter?.value||'status');
