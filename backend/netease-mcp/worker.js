@@ -186,119 +186,6 @@ async function ntCall(c,name,a){
   throw fail('未知网易云工具。',404);
 }
 
-// Encode the official login link locally in a version 8-L QR symbol (ISO/IEC 18004).
-// No QR image provider receives the login key. Byte mode, fixed mask 0, 2 RS blocks.
-function ntQrMatrix(value){
-  const bytes=ntEnc.encode(value),n=49;
-  if(bytes.length>192)throw fail('网易云返回的扫码链接过长。',502);
-  const bits=[],put=(num,count)=>{for(let i=count-1;i>=0;i--)bits.push((num>>i)&1);};
-  put(4,4);put(bytes.length,8);for(const b of bytes)put(b,8);
-  put(0,Math.min(4,1552-bits.length));while(bits.length%8)bits.push(0);
-  const data=[];for(let i=0;i<bits.length;i+=8)data.push(bits.slice(i,i+8).reduce((v,b)=>(v<<1)|b,0));
-  for(let i=0;data.length<194;i++)data.push(i%2?17:236);
-  const mul=(a,b)=>{let r=0;while(b){if(b&1)r^=a;a=(a<<1)^((a&128)?285:0);b>>=1;}return r;};
-  let poly=[1],root=1;for(let i=0;i<24;i++){const p=new Array(poly.length+1).fill(0);for(let j=0;j<poly.length;j++){p[j]^=poly[j];p[j+1]^=mul(poly[j],root);}poly=p;root=mul(root,2);}
-  const blocks=[data.slice(0,97),data.slice(97)],ecc=blocks.map(block=>{const work=[...block,...new Array(24).fill(0)];for(let i=0;i<97;i++){const a=work[i];for(let j=0;j<poly.length;j++)work[i+j]^=mul(a,poly[j]);}return work.slice(97);});
-  const code=[];for(let i=0;i<97;i++)for(const b of blocks)code.push(b[i]);for(let i=0;i<24;i++)for(const b of ecc)code.push(b[i]);
-  const modules=Array.from({length:n},()=>Array(n).fill(null));
-  const set=(x,y,v)=>{if(x>=0&&y>=0&&x<n&&y<n)modules[y][x]=v?1:0;};
-  for(const [cx,cy] of [[3,3],[n-4,3],[3,n-4]])for(let dy=-4;dy<=4;dy++)for(let dx=-4;dx<=4;dx++){const d=Math.max(Math.abs(dx),Math.abs(dy));set(cx+dx,cy+dy,d!==2&&d!==4);}
-  for(let i=8;i<n-8;i++){set(i,6,i%2===0);set(6,i,i%2===0);}
-  for(const x of [6,24,42])for(const y of [6,24,42]){if((x===6&&y===6)||(x===42&&y===6)||(x===6&&y===42))continue;for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++)set(x+dx,y+dy,Math.max(Math.abs(dx),Math.abs(dy))!==1);}
-  let version=8;for(let i=0;i<12;i++)version=(version<<1)^((version>>11)*0x1f25);version|=8<<12;
-  for(let i=0;i<18;i++){const a=n-11+i%3,b=Math.floor(i/3),v=(version>>i)&1;set(a,b,v);set(b,a,v);}
-  const fmt=0x77c4;
-  for(let i=0;i<6;i++)set(8,i,(fmt>>i)&1);set(8,7,(fmt>>6)&1);set(8,8,(fmt>>7)&1);set(7,8,(fmt>>8)&1);for(let i=9;i<15;i++)set(14-i,8,(fmt>>i)&1);
-  for(let i=0;i<8;i++)set(n-1-i,8,(fmt>>i)&1);for(let i=8;i<15;i++)set(8,n-15+i,(fmt>>i)&1);set(8,n-8,1);
-  let p=0,up=true;for(let right=n-1;right>=1;right-=2){if(right===6)right--;for(let i=0;i<n;i++){const y=up?n-1-i:i;for(let j=0;j<2;j++){const x=right-j;if(modules[y][x]!==null)continue;const bit=p<code.length*8?(code[p>>3]>>(7-(p&7)))&1:0;set(x,y,bit^((x+y)%2===0?1:0));p++;}}up=!up;}
-  if(p!==1936)throw fail('二维码编码异常。',500);
-  return modules.map(row=>row.join(''));
-}
-const ntQrCookieNames=new Set(['MUSIC_U','__csrf','MUSIC_A','NMTID','_ntes_nuid','_ntes_nnid']);
-function ntQrCookies(response,data,previous={}){
-  const result={...previous};let values=[];
-  try{values=response.headers.getSetCookie?.()||response.headers.getAll?.('Set-Cookie')||[];}catch{}
-  if(!values.length){const v=response.headers.get('Set-Cookie');if(v)values=[v];}
-  if(typeof data?.cookie==='string')values.push(data.cookie);
-  if(typeof data?.data?.cookie==='string')values.push(data.data.cookie);
-  for(const item of values)for(const m of String(item).matchAll(/(?:^|[;,]\s*)(MUSIC_U|__csrf|MUSIC_A|NMTID|_ntes_nuid|_ntes_nnid)=([^;,\s]*)/g)){
-    if(ntQrCookieNames.has(m[1])&&/^[A-Za-z0-9%_+./=-]{1,3000}$/.test(m[2]))result[m[1]]=m[2];
-  }
-  return result;
-}
-async function ntQrUpstream(action,payload,cookies){
-  const path=action==='start'?'/weapi/login/qrcode/unikey':'/weapi/login/qrcode/client/login';
-  const csrf=cookies.__csrf||'',body=await ntWeapi({...payload,csrf_token:csrf});
-  const cookie=Object.entries(cookies).filter(([k,v])=>ntQrCookieNames.has(k)&&/^[A-Za-z0-9%_+./=-]{1,3000}$/.test(v)).map(([k,v])=>k+'='+v).join('; ');
-  let r;try{r=await fetch('https://music.163.com'+path+'?csrf_token='+encodeURIComponent(csrf),{method:'POST',body:new URLSearchParams(body),headers:{Cookie:cookie,Referer:'https://music.163.com/',Origin:'https://music.163.com','User-Agent':'Mozilla/5.0','Content-Type':'application/x-www-form-urlencoded'},redirect:'error',signal:AbortSignal.timeout(12000)});}catch{throw fail('网易云扫码接口连接失败或超时。',502);}
-  if(!r.ok)throw fail('网易云扫码接口返回 HTTP '+r.status+'。',502);
-  const data=await r.json().catch(()=>null);
-  if(!data)throw fail('网易云扫码接口返回格式异常。',502);
-  return {data,cookies:ntQrCookies(r,data,cookies)};
-}
-async function ntQrSign(part,token){
-  const key=await crypto.subtle.importKey('raw',ntEnc.encode(token),{name:'HMAC',hash:'SHA-256'},false,['sign']);
-  return ntHex(await crypto.subtle.sign('HMAC',key,ntEnc.encode('netease-qr-v1:'+part)));
-}
-async function ntQrTicket(data,token){
-  const part=to64(ntEnc.encode(JSON.stringify(data)));
-  return part+'.'+await ntQrSign(part,token);
-}
-async function ntQrOpen(ticket,token){
-  if(typeof ticket!=='string'||ticket.length>14000||!/^[A-Za-z0-9+/=]+\.[a-f0-9]{64}$/.test(ticket))throw fail('扫码会话无效，请重新生成二维码。');
-  const [part,signature]=ticket.split('.'),expected=await ntQrSign(part,token);
-  let mismatch=0;for(let i=0;i<64;i++)mismatch|=expected.charCodeAt(i)^signature.charCodeAt(i);
-  if(mismatch)throw fail('扫码会话无效，请重新生成二维码。',403);
-  let obj;try{obj=JSON.parse(new TextDecoder().decode(from64(part)));}catch{throw fail('扫码会话无效。');}
-  if(!obj||!/^[A-Za-z0-9_-]{8,150}$/.test(obj.key)||!/^[a-f0-9]{32}$/.test(obj.device)||!Number.isFinite(obj.expires)||obj.expires>Date.now()+180000||!obj.cookies||typeof obj.cookies!=='object')throw fail('扫码会话不兼容。');
-  if(Date.now()>=obj.expires)return null;
-  return obj;
-}
-
-// Surface only an explicit verification URL issued by NetEase itself.
-// Do not open redirects server-side, solve challenges, or retry them automatically.
-const ntOfficialAuthHosts=new Set(['qa-yyy.igame.163.com','music.163.com','reg.163.com','passport.163.com','id.163.com']);
-function ntQrVerificationUrl(data){
-  const raw=data?.redirectUrl??data?.data?.redirectUrl??data?.redirect_url??data?.data?.redirect_url;
-  if(typeof raw!=='string'||raw.length>4096||/[\u0000-\u001f\u007f]/.test(raw))return '';
-  try{
-    const url=new URL(raw);
-    if(url.protocol!=='https:'||!ntOfficialAuthHosts.has(url.hostname)||url.username||url.password||url.port)return '';
-    return url.href;
-  }catch{return '';}
-}
-function ntQrVerificationResponse(data,extra={}){
-  return json({status:'verification_required',code:8821,verification_url:ntQrVerificationUrl(data),...extra});
-}
-
-async function ntQr(req,token){
-  if(req.method!=='POST'||!req.headers.get('content-type')?.startsWith('application/json'))throw fail('只接受 JSON 扫码请求。',405);
-  const raw=await req.text();if(raw.length>16000)throw fail('扫码请求过大。',413);
-  let input;try{input=JSON.parse(raw);}catch{throw fail('无效扫码请求。');}
-  if(input?.action==='start'){
-    const device=crypto.randomUUID().replaceAll('-',''),cookies={_ntes_nuid:device};
-    const r=await ntQrUpstream('start',{type:3},cookies),key=r.data.unikey||r.data.data?.unikey;
-    if(Number(r.data.code)===8821)return ntQrVerificationResponse(r.data);
-    if(Number(r.data.code)!==200||typeof key!=='string'||!/^[A-Za-z0-9_-]{8,150}$/.test(key))throw fail('网易云未返回有效扫码会话（代码 '+ntText(r.data.code||'未知',12)+'）。',502);
-    delete r.cookies.MUSIC_U;
-    const expires=Date.now()+180000,link='https://music.163.com/login?codekey='+encodeURIComponent(key);
-    return json({status:'waiting',expires,ticket:await ntQrTicket({key,device,expires,cookies:r.cookies},token),matrix:ntQrMatrix(link)});
-  }
-  if(input?.action==='poll'){
-    const s=await ntQrOpen(input.ticket,token);if(!s)return json({status:'expired'});
-    const r=await ntQrUpstream('poll',{type:3,key:s.key},s.cookies),code=Number(r.data.code);
-    if(code===800)return json({status:'expired'});
-    if(code===8821){delete r.cookies.MUSIC_U;return ntQrVerificationResponse(r.data,{expires:s.expires,ticket:await ntQrTicket({...s,cookies:r.cookies},token)});}
-    if(code===801||code===802){delete r.cookies.MUSIC_U;return json({status:code===801?'waiting':'scanned',ticket:await ntQrTicket({...s,cookies:r.cookies},token)});}
-    if(code!==803)throw fail('网易云扫码授权未完成（代码 '+ntText(r.data.code||'未知',12)+'）。',502);
-    const music=r.cookies.MUSIC_U||'',csrf=r.cookies.__csrf||'';
-    if(!/^[A-Za-z0-9%_+./=-]{16,3000}$/.test(music)||!/^[A-Za-z0-9_-]{8,128}$/.test(csrf))throw fail('网易云已确认扫码，但未返回完整登录凭证；请重新扫码或切换 Cookie 登录。',502);
-    const credential={music,csrf,device:s.device},account=await ntAccount(credential);
-    return json({status:'authorized',credential:to64(ntEnc.encode(JSON.stringify(credential))),account});
-  }
-  throw fail('未知扫码操作。');
-}
-
 async function ntLedgerIdentity(req,env){
   // Authenticate every call against the existing production Ledger Worker.
   const token=req.headers.get('Authorization')||'';
@@ -312,7 +199,7 @@ async function ntLedgerIdentity(req,env){
   if(response.status===403)throw fail('眠龙在线账号验证被拒绝（HTTP 403），请重新验证账号。',403);
   if(!response.ok)throw fail('眠龙在线账号内部验证返回 HTTP '+response.status+'，请稍后重试。',502);
   const identity=await response.json().catch(()=>null);
-  if(!identity?.me?.id)throw fail('眠龙在线账号验证的返回格式异常，未启动网易云扫码。',502);
+  if(!identity?.me?.id)throw fail('眠龙在线账号验证的返回格式异常，未能连接网易云。',502);
   return token;
 }
 async function ntServiceHealth(env,probe){
@@ -408,12 +295,12 @@ async function ntMcp(req,env){
 export default {async fetch(request,env){
   const url=new URL(request.url),origin=request.headers.get('Origin');
   if(request.method==='GET'&&url.pathname==='/health')return ntServiceHealth(env,url.searchParams.get('check')==='auth');
-  if(!['/ledger-api/netease-mcp','/ledger-api/netease-mcp/qr'].includes(url.pathname))return json({error:'Not found'},404);
+  if(url.pathname!=='/ledger-api/netease-mcp')return json({error:'Not found'},404);
   if(!allowedOrigins.has(origin))return json({error:'请从眠龙打开网易云内测。'},403);
   const headers={'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Authorization, Content-Type, MCP-Protocol-Version, X-Ledger-Netease-Credential','Vary':'Origin','Cache-Control':'no-store'};
   if(request.method==='OPTIONS')return new Response(null,{status:204,headers});
   let result;
-  try{result=url.pathname.endsWith('/qr')?await ntQr(request,await ntLedgerIdentity(request,env)):await ntMcp(request,env);}catch(error){result=json({error:error.status?error.message:'网易云 MCP 请求暂时无法完成。'},error.status||500);}
+  try{result=await ntMcp(request,env);}catch(error){result=json({error:error.status?error.message:'网易云 MCP 请求暂时无法完成。'},error.status||500);}
   for(const [key,value] of Object.entries(headers))result.headers.set(key,value);
   return result;
 }};
